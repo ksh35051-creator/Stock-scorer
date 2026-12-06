@@ -133,24 +133,45 @@ def parse_frgn_html(html: str) -> pd.DataFrame:
     return pd.DataFrame(columns=["date", "inst", "foreign"])
 
 
+def _net_buy_mobile_api(code: str) -> pd.DataFrame:
+    """네이버 모바일 증권 API: 일자별 기관·외국인 순매수 수량 (해외 서버에서도 동작)"""
+    url = f"https://m.stock.naver.com/api/stock/{code}/trend?pageSize=20"
+    res = requests.get(url, headers=HEADERS, timeout=10)
+    res.raise_for_status()
+    rows = res.json()
+    return pd.DataFrame({
+        "date": pd.to_datetime([r.get("bizdate") for r in rows], format="%Y%m%d", errors="coerce"),
+        "inst": [_num(r.get("organPureBuyQuant")) for r in rows],
+        "foreign": [_num(r.get("foreignerPureBuyQuant")) for r in rows],
+    }).dropna(subset=["date"])
+
+
+def _net_buy_frgn_page(code: str) -> pd.DataFrame:
+    """네이버 금융 '외국인·기관 순매매' 페이지 (국내 접속에서만 예전 표 형식으로 나옴)"""
+    frames = []
+    for page in (1, 2):
+        url = f"https://finance.naver.com/item/frgn.naver?code={code}&page={page}"
+        res = requests.get(url, headers=HEADERS, timeout=10)
+        res.encoding = "euc-kr"
+        frames.append(parse_frgn_html(res.text))
+        if sum(len(f) for f in frames) >= 20:
+            break
+        time.sleep(0.3)
+    return pd.concat(frames)
+
+
 def get_net_buy_20d(code: str) -> tuple[Optional[float], str]:
     """최근 20거래일 기관+외국인 순매수 주식수 합계"""
-    frames = []
-    try:
-        for page in (1, 2):
-            url = f"https://finance.naver.com/item/frgn.naver?code={code}&page={page}"
-            res = requests.get(url, headers=HEADERS, timeout=10)
-            res.encoding = "euc-kr"
-            frames.append(parse_frgn_html(res.text))
-            if sum(len(f) for f in frames) >= 20:
-                break
-            time.sleep(0.3)
-        df = pd.concat(frames).drop_duplicates("date").sort_values("date").tail(20)
-        if len(df) < 20:
-            return None, f"수급 데이터 {len(df)}일분만 확인됨"
-        return float((df["inst"].fillna(0) + df["foreign"].fillna(0)).sum()), ""
-    except Exception as e:  # noqa: BLE001
-        return None, f"수급 데이터 오류: {e}"
+    errors = []
+    for label, fetch in (("모바일 API", _net_buy_mobile_api), ("수급 페이지", _net_buy_frgn_page)):
+        try:
+            df = fetch(code).drop_duplicates("date").sort_values("date").tail(20)
+            if len(df) >= 20:
+                return float((df["inst"].fillna(0) + df["foreign"].fillna(0)).sum()), ""
+            errors.append(f"{label}: {len(df)}일분만 확인됨")
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{label}: {type(e).__name__}: {e}")
+    return None, "수급 데이터 오류 → " + " | ".join(errors)
 
 
 # ──────────────────────────────────────────────────────────────
