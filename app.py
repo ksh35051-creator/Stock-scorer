@@ -1,0 +1,168 @@
+"""
+국내주식 점수 평가 앱 (기술적 분석 70 + 기본적 분석 30)
+실행:  streamlit run app.py
+"""
+import os
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+import data_sources as ds
+from scoring import add_indicators, fundamental_score, technical_score
+
+st.set_page_config(page_title="국내주식 점수 평가", page_icon="📈", layout="wide")
+
+KEY_FILE = Path(__file__).parent / ".cache" / "dart_key.txt"
+
+
+# ── API 키 ──────────────────────────────────────────────────────
+# Streamlit Community Cloud에서는 앱 코드가 /mount/src 아래에서 실행된다.
+IS_CLOUD = str(Path(__file__).resolve()).startswith("/mount/src")
+
+
+def server_key() -> str:
+    """서버(Streamlit Secrets 또는 환경변수)에 저장된 키. 화면에는 절대 내보내지 않는다."""
+    try:
+        if "DART_API_KEY" in st.secrets:
+            return str(st.secrets["DART_API_KEY"]).strip()
+    except Exception:  # noqa: BLE001  (secrets 파일이 없는 경우)
+        pass
+    return os.environ.get("DART_API_KEY", "").strip()
+
+
+def saved_key() -> str:
+    return KEY_FILE.read_text().strip() if KEY_FILE.exists() else ""
+
+
+with st.sidebar:
+    st.header("설정")
+    api_key = server_key()
+    if api_key:
+        st.caption("🔑 서버에 저장된 OpenDART 인증키를 사용 중입니다.")
+    else:
+        api_key = st.text_input("OpenDART 인증키", value="" if IS_CLOUD else saved_key(),
+                                type="password",
+                                help="opendart.fss.or.kr 에서 무료로 발급받은 40자리 키")
+        if not IS_CLOUD and st.button("이 컴퓨터에 키 저장", disabled=not api_key):
+            KEY_FILE.write_text(api_key.strip())
+            st.success("저장했습니다. 다음 실행부터 자동으로 입력됩니다.")
+    st.divider()
+    st.caption("점수는 정해둔 기준을 기계적으로 적용한 결과이며, 매수·매도 추천이 아닙니다.")
+
+st.title("📈 국내주식 점수 평가")
+
+if not api_key:
+    st.info("왼쪽에 OpenDART 인증키를 입력하면 시작할 수 있습니다.")
+    st.stop()
+
+
+# ── 캐시된 데이터 함수 ───────────────────────────────────────────
+@st.cache_data(ttl=86400, show_spinner="상장사 목록 불러오는 중…")
+def corp_list(key):
+    return ds.load_corp_list(key)
+
+
+@st.cache_data(ttl=1800, show_spinner="시세 불러오는 중…")
+def prices(code):
+    return ds.get_prices(code)
+
+
+@st.cache_data(ttl=1800, show_spinner="수급 불러오는 중…")
+def net_buy(code):
+    return ds.get_net_buy_20d(code)
+
+
+@st.cache_data(ttl=21600, show_spinner="재무제표 불러오는 중…")
+def fundamentals(key, corp_code, close):
+    f, w = ds.get_fundamentals(key, corp_code, close)
+    return f, w, getattr(f, "shares", None)
+
+
+try:
+    corps = corp_list(api_key)
+except Exception as e:  # noqa: BLE001
+    st.error(f"상장사 목록을 불러오지 못했습니다. 인증키를 확인해 주세요.\n\n{e}")
+    st.stop()
+
+labels = (corps["corp_name"] + " (" + corps["stock_code"] + ")").tolist()
+default = labels.index("삼성전자 (005930)") if "삼성전자 (005930)" in labels else 0
+choice = st.selectbox("종목 선택 (이름이나 코드를 입력해 검색)", labels, index=default)
+row = corps.iloc[labels.index(choice)]
+code, corp_code, name = row["stock_code"], row["corp_code"], row["corp_name"]
+
+# ── 데이터 수집 ──────────────────────────────────────────────────
+try:
+    px = prices(code)
+except Exception as e:  # noqa: BLE001
+    st.error(str(e))
+    st.stop()
+
+close = float(px["close"].iloc[-1])
+warnings = []
+
+try:
+    fund, fwarn, shares = fundamentals(api_key, corp_code, close)
+    warnings += fwarn
+except Exception as e:  # noqa: BLE001
+    fund, shares = None, None
+    warnings.append(f"재무제표를 불러오지 못했습니다: {e}")
+
+nb, nb_msg = net_buy(code)
+if nb_msg:
+    warnings.append(nb_msg)
+
+tech = technical_score(px, nb, shares)
+warnings += tech.warnings
+fs = fundamental_score(fund) if fund else None
+total = tech.total + (fs.total if fs else 0)
+
+# ── 요약 ────────────────────────────────────────────────────────
+st.subheader(f"{name} ({code})")
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("총점", f"{total:.0f} / 100")
+c2.metric("기술적 분석", f"{tech.total:.0f} / 70")
+c3.metric("기본적 분석", f"{fs.total:.0f} / 30" if fs else "계산 불가")
+c4.metric("현재가", f"{close:,.0f}원", help=f"기준일 {px.index[-1]:%Y-%m-%d}")
+
+trend = sum(i.score for i in tech.items if i.group == "② 추세전환")
+if trend < 20:
+    st.warning(f"⚠️ 추세전환 미확인 — ② 추세전환 점수 {trend:.0f}/40점")
+for w in warnings:
+    if not w.startswith("추세전환 미확인"):
+        st.caption(f"• {w}")
+
+# ── 차트 ────────────────────────────────────────────────────────
+df = add_indicators(px).tail(250)
+fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.6, 0.2, 0.2],
+                    vertical_spacing=0.03)
+fig.add_trace(go.Candlestick(x=df.index, open=df["open"], high=df["high"], low=df["low"],
+                             close=df["close"], name="주가",
+                             increasing_line_color="#d62728", decreasing_line_color="#1f77b4"),
+              row=1, col=1)
+for n, color in ((20, "#ff9900"), (60, "#2ca02c"), (240, "#7f7f7f")):
+    fig.add_trace(go.Scatter(x=df.index, y=df[f"ma{n}"], name=f"{n}일선",
+                             line=dict(width=1.2, color=color)), row=1, col=1)
+fig.add_trace(go.Bar(x=df.index, y=df["volume"], name="거래량", marker_color="#bbbbbb"), row=2, col=1)
+fig.add_trace(go.Scatter(x=df.index, y=df["macd"], name="MACD", line=dict(color="#9467bd")), row=3, col=1)
+fig.add_trace(go.Scatter(x=df.index, y=df["macd_signal"], name="시그널",
+                         line=dict(color="#ff7f0e", dash="dot")), row=3, col=1)
+fig.update_layout(height=650, xaxis_rangeslider_visible=False, margin=dict(t=10, b=10),
+                  legend=dict(orientation="h", y=1.02))
+fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+st.plotly_chart(fig, use_container_width=True)
+
+# ── 항목별 점수 ──────────────────────────────────────────────────
+st.markdown("### 기술적 분석 상세")
+st.dataframe(tech.to_frame(), hide_index=True, use_container_width=True)
+
+st.markdown("### 기본적 분석 상세")
+if fs:
+    st.caption(f"기준 보고서: {fund.report_label}")
+    st.dataframe(fs.to_frame(), hide_index=True, use_container_width=True)
+    if fs.raw_total < 0:
+        st.caption(f"감점 합계로 {fs.raw_total:.0f}점이 나와 0점으로 처리했습니다.")
+else:
+    st.info("재무 데이터가 없어 기본적 분석 점수를 계산하지 못했습니다.")
