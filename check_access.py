@@ -64,6 +64,36 @@ def where():
     return f"{j.get('country')} {j.get('region')} {j.get('city')} ({j.get('org')})"
 
 
+def probe_alternatives():
+    """해외에서 수급 페이지가 다르게 나올 때 쓸 수 있는 다른 경로를 살펴본다(통과/실패에는 안 넣음)."""
+    import json
+    import re
+    urls = [
+        f"https://m.stock.naver.com/api/stock/{CODE}/trend?pageSize=20",
+        f"https://m.stock.naver.com/api/stock/{CODE}/trend",
+        f"https://api.stock.naver.com/stock/{CODE}/trend?pageSize=20",
+    ]
+    for u in urls:
+        try:
+            r = requests.get(u, headers=ds.HEADERS, timeout=15)
+            print(f"[대안] {u}\n       HTTP {r.status_code}, 길이 {len(r.text):,}, 앞부분: {r.text[:500]!r}")
+        except Exception as e:  # noqa: BLE001
+            print(f"[대안] {u}\n       오류 {type(e).__name__}: {e}")
+    r = requests.get(f"https://finance.naver.com/item/frgn.naver?code={CODE}&page=1",
+                     headers=ds.HEADERS, timeout=15)
+    html = r.content.decode("utf-8", "replace")
+    print("[대안] frgn 최종 URL:", r.url, "| utf-8 해석 시 '외국인' 포함:", "외국인" in html,
+          "| __NEXT_DATA__:", "__NEXT_DATA__" in html)
+    m = re.search(r'<title>(.*?)</title>', html)
+    print("[대안] frgn 제목:", m.group(1) if m else None)
+    for kw in ("foreign", "organ", "Foreign", "institution"):
+        i = html.find(kw)
+        if i >= 0:
+            print(f"[대안] '{kw}' 주변:", repr(html[max(0, i - 150):i + 250]))
+            break
+    _ = json
+
+
 def dart():
     key = os.environ.get("DART_API_KEY", "").strip()
     if not key:
@@ -86,6 +116,11 @@ except Exception as e:  # noqa: BLE001
 
 check("네이버 시세 (fchart.stock.naver.com)", naver_fchart)
 check("네이버 수급 (finance.naver.com/item/frgn.naver)", naver_frgn)
+try:
+    probe_alternatives()
+except Exception as e:  # noqa: BLE001
+    print("[대안] 확인 실패:", e)
+
 check("OpenDART (opendart.fss.or.kr)", dart)
 
 print()
