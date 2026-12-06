@@ -202,10 +202,24 @@ REPORT_MONTHS = {"11013": 3, "11012": 6, "11014": 9, "11011": 12}
 REPORT_NAME = {"11013": "1분기보고서", "11012": "반기보고서", "11014": "3분기보고서", "11011": "사업보고서"}
 
 
+DART_CALLS = 0          # 이번 실행에서 OpenDART를 부른 횟수 (일일 한도 관리용)
+DART_PACE_SEC = 0.0     # 호출 사이 쉬는 시간 (대량 수집 때만 사용)
+
+
 def _dart_get(api: str, params: dict) -> dict:
-    res = requests.get(f"{DART}/{api}.json", params=params, timeout=15)
-    res.raise_for_status()
-    return res.json()
+    global DART_CALLS
+    for attempt in range(2):
+        DART_CALLS += 1
+        if DART_PACE_SEC:
+            time.sleep(DART_PACE_SEC)
+        try:
+            res = requests.get(f"{DART}/{api}.json", params=params, timeout=15)
+            res.raise_for_status()
+            return res.json()
+        except requests.RequestException:
+            if attempt == 1:
+                raise
+            time.sleep(2)
 
 
 def fetch_fs(api_key: str, corp_code: str, year: int, reprt: str,
@@ -316,7 +330,14 @@ def get_shares(api_key: str, corp_code: str, year: int, reprt: str) -> Optional[
     return None
 
 
-def get_fundamentals(api_key: str, corp_code: str, close_price: float) -> tuple[Fundamentals, list]:
+RAW_FIELDS = ("report_label", "months", "revenue_ann", "revenue_prev", "op_income_ann",
+              "op_income_prev", "net_income_owner_ann", "interest_expense_ann", "interest_label",
+              "total_liabilities", "total_equity", "owner_equity", "capital_stock",
+              "capital_surplus", "retained_earnings")
+
+
+def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
+    """주가와 무관한 재무 값만 모은다 (JSON으로 저장할 수 있는 형태)."""
     warns = []
     year, rc, cur, fs = latest_report(api_key, corp_code)
     months = REPORT_MONTHS[rc]
@@ -348,7 +369,7 @@ def get_fundamentals(api_key: str, corp_code: str, close_price: float) -> tuple[
             op = get(ann_df, "op", col)
             gp = get(ann_df, "gross", col)
             if op is not None or gp is not None:
-                loss_hist.append((yr, op, gp))
+                loss_hist.append([yr, op, gp])
 
     ni_owner = ann("ni_owner")
     if ni_owner is None:
@@ -364,25 +385,63 @@ def get_fundamentals(api_key: str, corp_code: str, close_price: float) -> tuple[
     if owner_eq is None:
         owner_eq = get(cur, "equity")
 
-    shares = get_shares(api_key, corp_code, year, rc)
-    mcap = close_price * shares if shares else None
-    if not shares:
-        warns.append("발행주식수를 찾지 못해 PER·수급 강도를 계산하지 못했습니다.")
-
     if get(cur, "revenue") is None:
         warns.append("매출액 항목이 없습니다. 금융업 등 재무제표 양식이 다른 업종은 일부 기준이 맞지 않을 수 있습니다.")
 
+    return {
+        "report_label": f"{year}년 {REPORT_NAME[rc]} ({'연결' if fs == 'CFS' else '별도'})",
+        "months": months,
+        "revenue_ann": ann("revenue"), "revenue_prev": rev_prev,
+        "op_income_ann": ann("op"), "op_income_prev": op_prev,
+        "net_income_owner_ann": ni_owner,
+        "interest_expense_ann": interest, "interest_label": label,
+        "total_liabilities": get(cur, "liab"), "total_equity": get(cur, "equity"),
+        "owner_equity": owner_eq, "capital_stock": get(cur, "cap_stock"),
+        "capital_surplus": get(cur, "cap_surplus"), "retained_earnings": get(cur, "retained"),
+        "loss_history": loss_hist,
+        "shares": get_shares(api_key, corp_code, year, rc),
+        "warns": warns,
+    }
+
+
+def fundamentals_from_raw(raw: dict, close_price: float) -> tuple[Fundamentals, list]:
+    """저장된 재무 값 + 현재가 → 점수 계산용 Fundamentals"""
+    warns = list(raw.get("warns", []))
+    shares = raw.get("shares")
+    if not shares:
+        warns.append("발행주식수를 찾지 못해 PER·수급 강도를 계산하지 못했습니다.")
     f = Fundamentals(
-        report_label=f"{year}년 {REPORT_NAME[rc]} ({'연결' if fs == 'CFS' else '별도'})",
-        months=months,
-        revenue_ann=ann("revenue"), revenue_prev=rev_prev,
-        op_income_ann=ann("op"), op_income_prev=op_prev,
-        net_income_owner_ann=ni_owner,
-        interest_expense_ann=interest, interest_label=label,
-        total_liabilities=get(cur, "liab"), total_equity=get(cur, "equity"),
-        owner_equity=owner_eq, capital_stock=get(cur, "cap_stock"),
-        capital_surplus=get(cur, "cap_surplus"), retained_earnings=get(cur, "retained"),
-        market_cap=mcap, loss_history=loss_hist,
+        **{k: raw.get(k) for k in RAW_FIELDS},
+        market_cap=close_price * shares if shares else None,
+        loss_history=[tuple(x) for x in raw.get("loss_history", [])],
     )
     f.shares = shares  # 수급 강도 계산용
     return f, warns
+
+
+def get_fundamentals(api_key: str, corp_code: str, close_price: float) -> tuple[Fundamentals, list]:
+    return fundamentals_from_raw(fetch_fundamentals_raw(api_key, corp_code), close_price)
+
+
+# ──────────────────────────────────────────────────────────────
+# 미리 받아 둔 DART 데이터 (GitHub Actions가 매일 갱신 → data/ 폴더)
+# Streamlit Cloud 서버에서는 OpenDART 접속이 막혀 있어 이 파일을 읽는다.
+# ──────────────────────────────────────────────────────────────
+DATA_DIR = Path(__file__).parent / "data"
+CORP_FILE = DATA_DIR / "corp_codes.csv"
+FUND_FILE = DATA_DIR / "fundamentals.json"
+
+
+def cache_available() -> bool:
+    return CORP_FILE.exists() and FUND_FILE.exists()
+
+
+def load_cached_corp_list() -> Optional[pd.DataFrame]:
+    return pd.read_csv(CORP_FILE, dtype=str) if CORP_FILE.exists() else None
+
+
+def load_cached_fundamentals() -> Optional[dict]:
+    import json
+    if not FUND_FILE.exists():
+        return None
+    return json.loads(FUND_FILE.read_text(encoding="utf-8"))

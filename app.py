@@ -41,7 +41,9 @@ def saved_key() -> str:
 with st.sidebar:
     st.header("설정")
     api_key = server_key()
-    if api_key:
+    if ds.cache_available():
+        st.caption("📦 재무 데이터: GitHub Actions가 매일 새벽 OpenDART에서 받아 둔 자료를 씁니다.")
+    elif api_key:
         st.caption("🔑 서버에 저장된 OpenDART 인증키를 사용 중입니다.")
     else:
         api_key = st.text_input("OpenDART 인증키", value="" if IS_CLOUD else saved_key(),
@@ -55,7 +57,7 @@ with st.sidebar:
 
 st.title("📈 국내주식 점수 평가")
 
-if not api_key:
+if not api_key and not ds.cache_available():
     st.info("왼쪽에 OpenDART 인증키를 입력하면 시작할 수 있습니다.")
     st.stop()
 
@@ -69,9 +71,15 @@ def safe_msg(e) -> str:
 
 
 # ── 캐시된 데이터 함수 ───────────────────────────────────────────
-@st.cache_data(ttl=86400, show_spinner="상장사 목록 불러오는 중…")
+@st.cache_data(ttl=3600, show_spinner="상장사 목록 불러오는 중…")
 def corp_list(key):
-    return ds.load_corp_list(key)
+    cached = ds.load_cached_corp_list()
+    return cached if cached is not None else ds.load_corp_list(key)
+
+
+@st.cache_data(ttl=3600, show_spinner="재무 데이터 불러오는 중…")
+def fund_store():
+    return ds.load_cached_fundamentals()
 
 
 @st.cache_data(ttl=1800, show_spinner="시세 불러오는 중…")
@@ -85,8 +93,18 @@ def net_buy(code):
 
 
 @st.cache_data(ttl=21600, show_spinner="재무제표 불러오는 중…")
-def fundamentals(key, corp_code, close):
-    f, w = ds.get_fundamentals(key, corp_code, close)
+def fundamentals(key, code, corp_code, close):
+    store = fund_store()
+    if store is not None:
+        raw = store["items"].get(code)
+        if raw is None:
+            raise ds.DataError("미리 받아 둔 재무 데이터에 이 종목이 아직 없습니다. 매일 새벽 자동으로 채워집니다.")
+        if not raw.get("ok"):
+            raise ds.DataError(raw.get("error", "재무 데이터 없음"))
+        f, w = ds.fundamentals_from_raw(raw, close)
+        w.append(f"재무 데이터 수집일: {raw.get('fetched_at')}")
+    else:
+        f, w = ds.get_fundamentals(key, corp_code, close)
     return f, w, getattr(f, "shares", None)
 
 
@@ -117,7 +135,7 @@ close = float(px["close"].iloc[-1])
 warnings = []
 
 try:
-    fund, fwarn, shares = fundamentals(api_key, corp_code, close)
+    fund, fwarn, shares = fundamentals(api_key, code, corp_code, close)
     warnings += fwarn
 except Exception as e:  # noqa: BLE001
     fund, shares = None, None
