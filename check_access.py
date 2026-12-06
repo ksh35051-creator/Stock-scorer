@@ -42,13 +42,26 @@ def naver_frgn():
     res = requests.get(url, headers=ds.HEADERS, timeout=15)
     res.raise_for_status()
     res.encoding = "euc-kr"
-    df = ds.parse_frgn_html(res.text)
+    html = res.text
+    info = (f"HTTP {res.status_code}, 길이 {len(html):,}자, <table> {html.count('<table')}개, "
+            f"'외국인' 포함 {'외국인' in html}, '기관' 포함 {'기관' in html}")
+    print("[수급 진단]", info)
+    print("[수급 진단] 응답 앞부분:", repr(html[:300]))
+    try:
+        df = ds.parse_frgn_html(html)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"{info} → 표 해석 실패: {type(e).__name__}: {e}") from e
     if df.empty:
-        raise RuntimeError(f"HTTP {res.status_code}, 표를 찾지 못함. 응답 앞부분: {res.text[:200]!r}")
+        raise RuntimeError(f"{info} → 기관·외국인 표를 찾지 못함")
     nb, msg = ds.get_net_buy_20d(CODE)
     if nb is None:
         raise RuntimeError(f"1페이지 {len(df)}행은 읽었으나 20일 합계 실패: {msg}")
     return f"HTTP {res.status_code}, 1페이지 {len(df)}행, 20일 기관+외국인 순매수 {nb:,.0f}주"
+
+
+def where():
+    j = requests.get("https://ipinfo.io/json", timeout=10).json()
+    return f"{j.get('country')} {j.get('region')} {j.get('city')} ({j.get('org')})"
 
 
 def dart():
@@ -65,6 +78,11 @@ def dart():
     return (f"상장사 {len(corps):,}개, 삼성전자 {year}년 {ds.REPORT_NAME[rc]}"
             f"({'연결' if fs == 'CFS' else '별도'}) 계정 {len(df)}개")
 
+
+try:
+    print("[실행 서버 위치]", where())
+except Exception as e:  # noqa: BLE001
+    print("[실행 서버 위치] 확인 실패:", e)
 
 check("네이버 시세 (fchart.stock.naver.com)", naver_fchart)
 check("네이버 수급 (finance.naver.com/item/frgn.naver)", naver_frgn)
