@@ -3,6 +3,7 @@
 실행:  streamlit run app.py
 """
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -59,6 +60,14 @@ if not api_key:
     st.stop()
 
 
+def safe_msg(e) -> str:
+    """오류 문구에서 인증키를 가린다 (공개 앱 화면에 키가 노출되지 않도록)."""
+    text = re.sub(r"(crtfc_key=)[^&\s'\"]+", r"\1(가림)", str(e))
+    if api_key:
+        text = text.replace(api_key, "(가림)")
+    return text
+
+
 # ── 캐시된 데이터 함수 ───────────────────────────────────────────
 @st.cache_data(ttl=86400, show_spinner="상장사 목록 불러오는 중…")
 def corp_list(key):
@@ -84,7 +93,11 @@ def fundamentals(key, corp_code, close):
 try:
     corps = corp_list(api_key)
 except Exception as e:  # noqa: BLE001
-    st.error(f"상장사 목록을 불러오지 못했습니다. 인증키를 확인해 주세요.\n\n{e}")
+    msg = safe_msg(e)
+    if "opendart" in msg and ("timed out" in msg or "Timeout" in msg or "Connection" in msg):
+        st.error("OpenDART 서버에 접속하지 못했습니다(응답 없음). 잠시 후 다시 시도해 주세요.\n\n" + msg)
+    else:
+        st.error(f"상장사 목록을 불러오지 못했습니다. 인증키를 확인해 주세요.\n\n{msg}")
     st.stop()
 
 labels = (corps["corp_name"] + " (" + corps["stock_code"] + ")").tolist()
@@ -97,7 +110,7 @@ code, corp_code, name = row["stock_code"], row["corp_code"], row["corp_name"]
 try:
     px = prices(code)
 except Exception as e:  # noqa: BLE001
-    st.error(str(e))
+    st.error(safe_msg(e))
     st.stop()
 
 close = float(px["close"].iloc[-1])
@@ -108,7 +121,7 @@ try:
     warnings += fwarn
 except Exception as e:  # noqa: BLE001
     fund, shares = None, None
-    warnings.append(f"재무제표를 불러오지 못했습니다: {e}")
+    warnings.append(f"재무제표를 불러오지 못했습니다: {safe_msg(e)}")
 
 nb, nb_msg = net_buy(code)
 if nb_msg:
