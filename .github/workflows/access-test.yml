@@ -1,0 +1,27 @@
+name: 데이터 접속 테스트
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "data_sources.py"
+      - "check_access.py"
+      - ".github/workflows/access-test.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 라이브러리 설치
+        run: pip install pandas requests lxml numpy
+      - name: 실행 서버 위치
+        continue-on-error: true
+        run: curl -s --max-time 10 https://ipinfo.io/json | grep -E '"(ip|city|region|country|org)"'
+      - name: 접속 테스트
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: python check_access.py
