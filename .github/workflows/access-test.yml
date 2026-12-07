@@ -19,18 +19,18 @@ jobs:
           python-version: "3.12"
       - name: 라이브러리 설치
         run: pip install pandas requests lxml numpy
-      - name: 실행 서버 위치
-        continue-on-error: true
-        run: curl -s --max-time 10 https://ipinfo.io/json | grep -E '"(ip|city|region|country|org)"'
-      - name: OpenDART 속도 측정
+      - name: OpenDART 속도 개선 방법 시험
         continue-on-error: true
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
-          W='HTTP %{http_code}, %{size_download}바이트, 연결 %{time_connect}초, 첫 응답 %{time_starttransfer}초, 전체 %{time_total}초, 속도 %{speed_download} B/s\n'
-          echo "[공시검색 list.json]"; curl -s -o /dev/null --max-time 60 -w "$W" "https://opendart.fss.or.kr/api/list.json?crtfc_key=$DART_API_KEY&corp_code=00126380" || echo "실패/시간초과"
-          echo "[재무제표 1건 fnlttSinglAcntAll]"; curl -s -o /dev/null --max-time 120 -w "$W" "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json?crtfc_key=$DART_API_KEY&corp_code=00126380&bsns_year=2026&reprt_code=11014&fs_div=CFS" || echo "실패/시간초과"
-          echo "[상장사 목록 corpCode.xml]"; curl -s -o /dev/null --max-time 300 -w "$W" "https://opendart.fss.or.kr/api/corpCode.xml?crtfc_key=$DART_API_KEY" || echo "실패/시간초과"
+          W='HTTP %{http_code}, %{size_download}바이트, 전체 %{time_total}초\n'
+          U="https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json?crtfc_key=$DART_API_KEY&corp_code=00126380&bsns_year=2026&reprt_code=11014&fs_div=CFS"
+          echo "[1] 압축 요청 1건"; curl -s --compressed -o /dev/null --max-time 120 -w "$W" "$U"
+          curl -s --compressed -D - -o /dev/null --max-time 120 "$U" | grep -i content-encoding || echo "    (서버가 압축을 지원하지 않음)"
+          echo "[2] 8건 동시"; s=$(date +%s); for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null --max-time 180 "$U" & done; wait; echo "    8건 동시 완료: $(( $(date +%s) - s ))초"
+          echo "[3] 주요계정 단일회사 fnlttSinglAcnt"; curl -s -o /dev/null --max-time 60 -w "$W" "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json?crtfc_key=$DART_API_KEY&corp_code=00126380&bsns_year=2026&reprt_code=11014"
+          echo "[4] 주요계정 다중회사 fnlttMultiAcnt 5개사"; curl -s -o /dev/null --max-time 60 -w "$W" "https://opendart.fss.or.kr/api/fnlttMultiAcnt.json?crtfc_key=$DART_API_KEY&corp_code=00126380,00164779,00164742,00266961,00356361&bsns_year=2026&reprt_code=11014"
       - name: 접속 테스트
         timeout-minutes: 5
         run: python check_access.py
