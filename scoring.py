@@ -82,7 +82,7 @@ def technical_score(px: pd.DataFrame, net_buy_shares_20d: Optional[float],
     if len(df) < 260:
         r.warnings.append(f"시세 데이터가 {len(df)}거래일뿐이라 일부 항목(240일선·52주)이 정확하지 않을 수 있습니다.")
 
-    # ① 저점권 (각 10점, 합계 30점) ----------------------------
+    # ① 저점권 (하락률 12 + 범위 내 위치 8 + 이격도 10 = 30점) ------
     G1 = "① 저점권"
     win3y = df.tail(735)  # 약 3년(연 245거래일)
     high3y = float(win3y["high"].max())
@@ -90,18 +90,18 @@ def technical_score(px: pd.DataFrame, net_buy_shares_20d: Optional[float],
     note3y = "" if len(df) >= 700 else f"데이터 {len(df)}일 기준(3년 미만)"
 
     drop = (1 - close / high3y) * 100
-    s = 10 if drop >= 50 else 7 if drop >= 30 else 3 if drop >= 15 else 0
-    r.add(Item(G1, "3년 최고가 대비 하락률", _pct(drop), s, "10",
-               "50%↑ 10 / 30~50% 7 / 15~30% 3 / 15%↓ 0", note3y))
+    s = 12 if drop > 50 else 8 if drop >= 30 else 4 if drop >= 15 else 0
+    r.add(Item(G1, "3년 최고가 대비 하락률", _pct(drop), s, "12",
+               "50% 초과 12 / 30~50% 8 / 15~30% 4 / 15% 미만 0", note3y))
 
-    rule_pos = "하위 0~15% 10 / 15~30% 4 / 30~50% 2 / 50% 초과 0"
+    rule_pos = "하위 0~25% 8 / 25~40% 6 / 40~60% 3 / 60% 초과 0"
     if high3y > low3y:
         pos = (close - low3y) / (high3y - low3y) * 100
-        s = 10 if pos < 15 else 4 if pos < 30 else 2 if pos <= 50 else 0
-        r.add(Item(G1, "3년 가격 범위 내 위치", f"하위 {pos:.1f}%", s, "10", rule_pos,
+        s = 8 if pos < 25 else 6 if pos < 40 else 3 if pos <= 60 else 0
+        r.add(Item(G1, "3년 가격 범위 내 위치", f"하위 {pos:.1f}%", s, "8", rule_pos,
                    f"3년 최저 {low3y:,.0f} ~ 최고 {high3y:,.0f}" + (f" · {note3y}" if note3y else "")))
     else:
-        r.add(Item(G1, "3년 가격 범위 내 위치", "-", 0, "10", rule_pos, "가격 범위 계산 불가"))
+        r.add(Item(G1, "3년 가격 범위 내 위치", "-", 0, "8", rule_pos, "가격 범위 계산 불가"))
 
     ma240 = last["ma240"]
     rule_disp = "70~90 10 / 90~100 7 / 100~110 3 / 110↑ 0 / 70↓ 3"
