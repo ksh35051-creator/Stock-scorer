@@ -294,7 +294,9 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
     if g is None:
         r.add(Item(G, "단기 성장: 매출", "-", 0, "3", rule_rev, "매출 확인 불가"))
     else:
-        r.add(Item(G, "단기 성장: 매출", _pct(g), tier(g, 10, 5), "3", rule_rev, basis))
+        rb = getattr(f, "revenue_basis", "")
+        r.add(Item(G, "단기 성장: 매출", _pct(g), tier(g, 10, 5), "3", rule_rev,
+                   basis + (f" · {rb}" if rb else "")))
 
     rule_op = "증가율 20%↑ 3 / 10~20% 2 / 0~10% 1 / 감소 0 / 흑자전환 2 / 적자축소 1"
     if s_op is None or s_op_prev is None:
@@ -328,6 +330,8 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
         n = end - start
         v0, v1 = hist[str(start)][idx], hist[str(end)][idx]
         note = f"{start}→{end} 사업연도" + ("" if n == 3 else " (3년 전 실적이 없어 2년 기준)")
+        if idx == 0 and getattr(f, "revenue_basis", ""):
+            note += f" · {f.revenue_basis}"
         if v0 <= 0 or v1 <= 0:
             r.add(Item(G, name, "계산 불가(적자 포함)", 0, "3", rule, note))
         else:

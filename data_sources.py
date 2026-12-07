@@ -365,7 +365,30 @@ ACC = {
 
 
 def get(df, key, col="thstrm_amount"):
+    if key == "revenue":
+        return revenue_with_basis(df, col)[0]
     return find_amount(df, col=col, **ACC[key])
+
+
+def revenue_with_basis(df, col="thstrm_amount") -> tuple[Optional[float], str]:
+    """매출액. 금융회사처럼 '매출액' 줄이 없으면 업종별로 매출에 해당하는 줄을 대신 쓴다."""
+    v = find_amount(df, col=col, **ACC["revenue"])
+    if v is not None:
+        return v, ""
+    # 증권·은행: 순영업수익 합계 줄이 있는 경우
+    v = find_amount(df, col=col, sj=IS, names=("순영업수익", "순영업손익", "총영업이익", "총영업수익"))
+    if v is not None:
+        return v, "금융업: 순영업수익(총영업이익) 기준"
+    # 은행지주: 합계 줄 없이 순이자이익·순수수료이익으로 나눠 공시
+    ni = find_amount(df, col=col, sj=IS, names=("순이자이익", "순이자손익", "이자손익"))
+    nf = find_amount(df, col=col, sj=IS, names=("순수수료이익", "순수수료손익", "순수수료수익(비용)", "수수료손익"))
+    if ni is not None and nf is not None:
+        return ni + nf, "금융업: 순이자이익+순수수료이익 기준"
+    # 보험
+    v = find_amount(df, col=col, sj=IS, names=("보험영업수익", "보험수익", "보험서비스수익"))
+    if v is not None:
+        return v, "보험업: 보험수익 기준"
+    return None, ""
 
 
 def flow(df, key, is_annual: bool) -> Optional[float]:
@@ -488,7 +511,10 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
     if owner_eq is None:
         owner_eq = get(cur, "equity")
 
-    if get(cur, "revenue") is None:
+    rev_now, revenue_basis = revenue_with_basis(cur, "thstrm_add_amount" if not is_annual else "thstrm_amount")
+    if rev_now is None:
+        rev_now, revenue_basis = revenue_with_basis(cur)
+    if rev_now is None:
         warns.append("매출액 항목이 없습니다. 금융업 등 재무제표 양식이 다른 업종은 일부 기준이 맞지 않을 수 있습니다.")
 
     return {
@@ -505,6 +531,7 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
         "loss_history": loss_hist,
         "short": short,
         "hist": hist,
+        "revenue_basis": revenue_basis,
         **_shares_fields(api_key, corp_code, year, rc),
         "warns": warns,
     }
@@ -539,6 +566,7 @@ def fundamentals_from_raw(raw: dict, close_price: float) -> tuple[Fundamentals, 
     f.short = raw.get("short")  # 단기 성장률용 (예전 수집분엔 없음)
     f.hist = raw.get("hist")    # 3년 연평균 성장률용
     f.current_assets = raw.get("current_assets")       # 유동비율용
+    f.revenue_basis = raw.get("revenue_basis", "")     # 금융회사의 매출 대용 기준
     f.current_liabilities = raw.get("current_liabilities")
     return f, warns
 
