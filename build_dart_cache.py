@@ -30,10 +30,22 @@ WORKERS = int(os.environ.get("WORKERS", "12"))  # 동시에 받을 종목 수
 # 해외 서버에서는 OpenDART가 연결 하나당 약 13KB/s로 느려서, 여러 종목을 동시에 받는다.
 
 
+def _clean(x):
+    """JSON에 NaN이 들어가지 않게 None으로 바꾼다."""
+    if isinstance(x, float) and x != x:
+        return None
+    if isinstance(x, dict):
+        return {k: _clean(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_clean(v) for v in x]
+    return x
+
+
 def save(store: dict) -> None:
     ds.DATA_DIR.mkdir(exist_ok=True)
+    store["items"] = _clean(store["items"])
     store["updated_at"] = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M KST")
-    ds.FUND_FILE.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":")),
+    ds.FUND_FILE.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
                             encoding="utf-8")
 
 
@@ -90,6 +102,35 @@ def main() -> int:
         return raw
 
     fatal = ("오류 020", "오류 010", "오류 011", "오류 901")  # 한도 초과·키 문제
+
+    # 재무 값은 있는데 발행주식수만 빠진 종목은 주식수만 다시 받는다 (1건씩, 응답이 작음)
+    corp_of = dict(zip(corps["stock_code"], corps["corp_code"]))
+    fix = [c for c, v in items.items() if v.get("ok") and not v.get("shares") and c in corp_of
+           and ds.report_of(v.get("report_label"))]
+    if fix:
+        print(f"발행주식수 보충 대상 {len(fix):,}개")
+
+        def fix_one(code):
+            year, rc = ds.report_of(items[code]["report_label"])
+            try:
+                return code, ds._shares_fields(KEY, corp_of[code], year, rc)
+            except Exception as e:  # noqa: BLE001
+                return code, {"shares": None, "shares_status": f"{type(e).__name__}: {e}"}
+
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            got = list(pool.map(fix_one, fix))
+        for code, fields in got:
+            items[code].pop("shares_status", None)
+            items[code].update(fields)
+        filled = sum(1 for _, f in got if f.get("shares"))
+        reasons = {}
+        for _, f in got:
+            if not f.get("shares"):
+                reasons[f["shares_status"]] = reasons.get(f["shares_status"], 0) + 1
+        print(f"  ↳ {filled:,}개 채움, 못 채운 이유: {reasons}")
+        save(store)
+        git_checkpoint("발행주식수 보충")
+
     rows = [r for _, r in todo.iterrows()]
     done = ok = 0
     stop_reason = ""

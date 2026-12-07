@@ -39,7 +39,7 @@ def _num(s) -> Optional[float]:
     if s is None:
         return None
     if isinstance(s, (int, float)):
-        return float(s)
+        return None if s != s else float(s)  # NaN → None
     s = str(s).strip().replace(",", "").replace("+", "")
     if s in ("", "-", "nan", "None"):
         return None
@@ -338,19 +338,32 @@ def flow(df, key, is_annual: bool) -> Optional[float]:
     return v if v is not None else get(df, key)
 
 
+def get_shares_status(api_key: str, corp_code: str, year: int, reprt: str) -> tuple[Optional[float], str]:
+    """발행주식수(보통주)와, 못 찾았을 때 그 이유(OpenDART 응답 상태)"""
+    st, msg = "", ""
+    for attempt in range(3):  # 일시적인 응답 오류는 잠시 쉬고 다시 묻는다
+        j = _dart_get("stockTotqySttus", {"crtfc_key": api_key, "corp_code": corp_code,
+                                          "bsns_year": str(year), "reprt_code": reprt})
+        st, msg = j.get("status"), j.get("message")
+        if st == "000":
+            rows = j.get("list", [])
+            for key in ("보통", "합계"):
+                for r in rows:
+                    if key in (r.get("se") or ""):
+                        v = _num(r.get("istc_totqy"))
+                        if v:
+                            return v, st
+            return None, "000(보통주 행 없음)"
+        if st in ("010", "011", "012", "020", "901"):
+            raise DataError(f"OpenDART 오류 {st}: {msg}")
+        if st == "013":
+            return None, f"013 {msg}"
+        time.sleep(1 + attempt)
+    return None, f"{st} {msg}"
+
+
 def get_shares(api_key: str, corp_code: str, year: int, reprt: str) -> Optional[float]:
-    j = _dart_get("stockTotqySttus", {"crtfc_key": api_key, "corp_code": corp_code,
-                                      "bsns_year": str(year), "reprt_code": reprt})
-    if j.get("status") != "000":
-        return None
-    rows = j.get("list", [])
-    for key in ("보통", "합계"):
-        for r in rows:
-            if key in (r.get("se") or ""):
-                v = _num(r.get("istc_totqy"))
-                if v:
-                    return v
-    return None
+    return get_shares_status(api_key, corp_code, year, reprt)[0]
 
 
 RAW_FIELDS = ("report_label", "months", "revenue_ann", "revenue_prev", "op_income_ann",
@@ -422,9 +435,23 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
         "owner_equity": owner_eq, "capital_stock": get(cur, "cap_stock"),
         "capital_surplus": get(cur, "cap_surplus"), "retained_earnings": get(cur, "retained"),
         "loss_history": loss_hist,
-        "shares": get_shares(api_key, corp_code, year, rc),
+        **_shares_fields(api_key, corp_code, year, rc),
         "warns": warns,
     }
+
+
+def _shares_fields(api_key: str, corp_code: str, year: int, rc: str) -> dict:
+    shares, st = get_shares_status(api_key, corp_code, year, rc)
+    return {"shares": shares} if shares else {"shares": None, "shares_status": st}
+
+
+def report_of(label: str) -> Optional[tuple[int, str]]:
+    """'2026년 3분기보고서 (연결)' → (2026, '11014')"""
+    m = re.match(r"(\d{4})년 (\S+)", label or "")
+    if not m:
+        return None
+    rc = next((k for k, v in REPORT_NAME.items() if v == m.group(2)), None)
+    return (int(m.group(1)), rc) if rc else None
 
 
 def fundamentals_from_raw(raw: dict, close_price: float) -> tuple[Fundamentals, list]:
