@@ -82,40 +82,44 @@ def technical_score(px: pd.DataFrame, net_buy_shares_20d: Optional[float],
     if len(df) < 260:
         r.warnings.append(f"시세 데이터가 {len(df)}거래일뿐이라 일부 항목(240일선·52주)이 정확하지 않을 수 있습니다.")
 
-    # ① 저점권 ------------------------------------------------
+    # ① 저점권 (각 10점, 합계 30점) ----------------------------
     G1 = "① 저점권"
     win3y = df.tail(735)  # 약 3년(연 245거래일)
     high3y = float(win3y["high"].max())
+    low3y = float(win3y["low"].min())
+    note3y = "" if len(df) >= 700 else f"데이터 {len(df)}일 기준(3년 미만)"
+
     drop = (1 - close / high3y) * 100
-    if drop >= 50:
-        s = 15
-    elif drop >= 30:
-        s = 10
-    elif drop >= 15:
-        s = 5
+    s = 10 if drop >= 50 else 7 if drop >= 30 else 3 if drop >= 15 else 0
+    r.add(Item(G1, "3년 최고가 대비 하락률", _pct(drop), s, "10",
+               "50%↑ 10 / 30~50% 7 / 15~30% 3 / 15%↓ 0", note3y))
+
+    rule_pos = "하위 0~15% 10 / 15~30% 4 / 30~50% 2 / 50% 초과 0"
+    if high3y > low3y:
+        pos = (close - low3y) / (high3y - low3y) * 100
+        s = 10 if pos < 15 else 4 if pos < 30 else 2 if pos <= 50 else 0
+        r.add(Item(G1, "3년 가격 범위 내 위치", f"하위 {pos:.1f}%", s, "10", rule_pos,
+                   f"3년 최저 {low3y:,.0f} ~ 최고 {high3y:,.0f}" + (f" · {note3y}" if note3y else "")))
     else:
-        s = 0
-    note = "" if len(df) >= 700 else f"데이터 {len(df)}일 기준(3년 미만)"
-    r.add(Item(G1, "3년 최고가 대비 하락률", _pct(drop), s, "15",
-               "50%↑ 15 / 30~50% 10 / 15~30% 5 / 15%↓ 0", note))
+        r.add(Item(G1, "3년 가격 범위 내 위치", "-", 0, "10", rule_pos, "가격 범위 계산 불가"))
 
     ma240 = last["ma240"]
+    rule_disp = "70~90 10 / 90~100 7 / 100~110 3 / 110↑ 0 / 70↓ 3"
     if pd.isna(ma240):
-        r.add(Item(G1, "240일 이격도", "-", 0, "15", "", "상장 후 240거래일 미만"))
+        r.add(Item(G1, "240일 이격도", "-", 0, "10", rule_disp, "상장 후 240거래일 미만"))
     else:
         disp = close / ma240 * 100
         if 70 <= disp < 90:
-            s = 15
-        elif 90 <= disp < 100:
             s = 10
+        elif 90 <= disp < 100:
+            s = 7
         elif 100 <= disp <= 110:
-            s = 5
+            s = 3
         elif disp > 110:
             s = 0
         else:  # 70 미만
-            s = 5
-        r.add(Item(G1, "240일 이격도", f"{disp:.1f}", s, "15",
-                   "70~90 15 / 90~100 10 / 100~110 5 / 110↑ 0 / 70↓ 5"))
+            s = 3
+        r.add(Item(G1, "240일 이격도", f"{disp:.1f}", s, "10", rule_disp))
 
     # ② 추세전환 ----------------------------------------------
     G2 = "② 추세전환"
