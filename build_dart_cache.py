@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -25,7 +26,8 @@ MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "200"))   # 이 시간이 지�
 CHECKPOINT_EVERY = int(os.environ.get("CHECKPOINT_EVERY", "300"))  # 이 종목 수마다 저장소에 중간 저장
 GIT_CHECKPOINT = os.environ.get("GIT_CHECKPOINT") == "1"
 sys.stdout.reconfigure(line_buffering=True)  # 로그가 실시간으로 보이게
-ds.DART_PACE_SEC = 0.1  # 분당 600회 이하로
+WORKERS = int(os.environ.get("WORKERS", "12"))  # 동시에 받을 종목 수
+# 해외 서버에서는 OpenDART가 연결 하나당 약 13KB/s로 느려서, 여러 종목을 동시에 받는다.
 
 
 def save(store: dict) -> None:
@@ -75,37 +77,45 @@ def main() -> int:
     todo = todo.sort_values("_age")  # 없는 종목 → 오래된 종목 순
     print(f"갱신 대상 {len(todo):,}개 (기준: {STALE_DAYS}일 경과 또는 신규)")
 
-    done = ok = 0
-    stop_reason = ""
-    for _, row in todo.iterrows():
-        if ds.DART_CALLS > MAX_CALLS - 30:
-            stop_reason = f"호출 한도 {MAX_CALLS:,}건 도달"
-            break
-        if (time.monotonic() - started) / 60 > MAX_MINUTES:
-            stop_reason = f"실행 시간 {MAX_MINUTES:.0f}분 도달"
-            break
+    def fetch_one(row) -> dict:
         try:
             raw = ds.fetch_fundamentals_raw(KEY, row["corp_code"])
             raw["ok"] = True
-            ok += 1
         except ds.DataError as e:
-            msg = str(e)
-            if "오류 020" in msg or "오류 010" in msg or "오류 011" in msg or "오류 901" in msg:
-                stop_reason = msg  # 한도 초과·키 문제: 더 돌려도 소용없음
-                break
-            raw = {"ok": False, "error": msg}
+            raw = {"ok": False, "error": str(e)}
         except Exception as e:  # noqa: BLE001
             raw = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         raw["fetched_at"] = date.today().isoformat()
         raw["corp_name"] = row["corp_name"]
-        items[row["stock_code"]] = raw
-        done += 1
-        if done % 50 == 0:
+        return raw
+
+    fatal = ("오류 020", "오류 010", "오류 011", "오류 901")  # 한도 초과·키 문제
+    rows = [r for _, r in todo.iterrows()]
+    done = ok = 0
+    stop_reason = ""
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for start in range(0, len(rows), CHECKPOINT_EVERY):
+            if ds.DART_CALLS > MAX_CALLS - CHECKPOINT_EVERY * 4:
+                stop_reason = f"호출 한도 {MAX_CALLS:,}건 근처 도달"
+                break
+            if (time.monotonic() - started) / 60 > MAX_MINUTES:
+                stop_reason = f"실행 시간 {MAX_MINUTES:.0f}분 도달"
+                break
+            chunk = rows[start:start + CHECKPOINT_EVERY]
+            for row, raw in zip(chunk, pool.map(fetch_one, chunk)):
+                err = raw.get("error", "")
+                if any(f in err for f in fatal):
+                    stop_reason = err  # 이 종목은 저장하지 않고 다음 실행에서 다시 받음
+                    continue
+                items[row["stock_code"]] = raw
+                done += 1
+                ok += bool(raw.get("ok"))
             mins = (time.monotonic() - started) / 60
             print(f"  … {done:,}/{len(todo):,}개 처리 (성공 {ok:,}), 호출 {ds.DART_CALLS:,}건, {mins:.0f}분 경과")
-        if done % CHECKPOINT_EVERY == 0:
             save(store)
             git_checkpoint(f"{done:,}개 처리")
+            if stop_reason:
+                break
 
     save(store)
     git_checkpoint("완료" if not stop_reason else "중단")

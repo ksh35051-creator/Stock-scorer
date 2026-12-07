@@ -206,14 +206,20 @@ DART_CALLS = 0          # 이번 실행에서 OpenDART를 부른 횟수 (일일 
 DART_PACE_SEC = 0.0     # 호출 사이 쉬는 시간 (대량 수집 때만 사용)
 
 
+import threading  # noqa: E402
+
+_CALLS_LOCK = threading.Lock()
+
+
 def _dart_get(api: str, params: dict) -> dict:
     global DART_CALLS
     for attempt in range(2):
-        DART_CALLS += 1
+        with _CALLS_LOCK:
+            DART_CALLS += 1
         if DART_PACE_SEC:
             time.sleep(DART_PACE_SEC)
         try:
-            res = requests.get(f"{DART}/{api}.json", params=params, timeout=15)
+            res = requests.get(f"{DART}/{api}.json", params=params, timeout=(10, 60))
             res.raise_for_status()
             return res.json()
         except requests.RequestException:
