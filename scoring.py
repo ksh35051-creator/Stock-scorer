@@ -104,21 +104,21 @@ def technical_score(px: pd.DataFrame, net_buy_shares_20d: Optional[float],
         r.add(Item(G1, "3년 가격 범위 내 위치", "-", 0, "8", rule_pos, "가격 범위 계산 불가"))
 
     ma240 = last["ma240"]
-    rule_disp = "70~90 10 / 90~100 7 / 100~110 3 / 110↑ 0 / 70↓ 3"
+    rule_disp = "75~80 10 / 80~90 8 / 90~100 5 / 100~110 2 / 110 초과 0 / 75 미만 0"
     if pd.isna(ma240):
         r.add(Item(G1, "240일 이격도", "-", 0, "10", rule_disp, "상장 후 240거래일 미만"))
     else:
         disp = close / ma240 * 100
-        if 70 <= disp < 90:
+        if 75 <= disp < 80:
             s = 10
+        elif 80 <= disp < 90:
+            s = 8
         elif 90 <= disp < 100:
-            s = 7
+            s = 5
         elif 100 <= disp <= 110:
-            s = 3
-        elif disp > 110:
+            s = 2
+        else:  # 75 미만(급락 중일 가능성) 또는 110 초과
             s = 0
-        else:  # 70 미만
-            s = 3
         r.add(Item(G1, "240일 이격도", f"{disp:.1f}", s, "10", rule_disp))
 
     # ② 추세전환 ----------------------------------------------
