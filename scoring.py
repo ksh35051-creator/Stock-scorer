@@ -2,7 +2,7 @@
 점수 계산 로직 (데이터 수집과 분리된 순수 계산부)
 
 기술적 분석 70점 = ① 저점권 30점 + ② 추세전환 40점 + ③ 하락징후 감점(-5)  → 0~70점으로 보정
-기본적 분석 30점 = PER 5 + ROE 3 + 유보율 2 + 영업이익 6 + 매출 6 + 부채비율 3(~-5)
+기본적 분석 30점 = PER 4 + ROE 3 + 유동비율 1 + 유보율 2 + 단기·3년 성장 12 + 부채비율 3(~-5)
                   + 이자보상배율 5 + 손실 감점(최대 -10)                    → 0~30점으로 보정
 """
 from __future__ import annotations
@@ -226,32 +226,47 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
     G = "기본적 분석"
     ann_note = "" if f.months == 12 else f"{f.months}개월 누적 연환산"
 
-    # PER: 네이버 증권 PER(최근 4분기 EPS 기준)을 먼저 쓰고, 없으면 직접 계산
-    per_rule = "0~5배 5 / 5~10배 3 / 10~15배 2 / 그 외 0"
+    # PER (4점): 네이버 증권 PER(최근 4분기 EPS 기준)을 먼저 쓰고, 없으면 직접 계산
+    per_rule = "0~5배 4 / 5~10배 3 / 10~15배 2 / 15~20배 1 / 20배 초과 0"
+
+    def per_pts(p):
+        return 4 if p < 5 else 3 if p < 10 else 2 if p < 15 else 1 if p <= 20 else 0
+
     per_n, eps_n = getattr(f, "per_naver", None), getattr(f, "eps_naver", None)
     per_date = getattr(f, "per_naver_date", "")
     per_src = "네이버 증권, 최근 4분기 실적" + (f" ({per_date} 기준)" if per_date else "")
     if eps_n is not None and eps_n <= 0:
-        r.add(Item(G, "PER", "적자", 0, "5", per_rule, per_src))
+        r.add(Item(G, "PER", "적자", 0, "4", per_rule, per_src))
     elif per_n is not None and per_n > 0:
-        s = 5 if per_n < 5 else 3 if per_n < 10 else 2 if per_n < 15 else 0
-        r.add(Item(G, "PER", f"{per_n:.2f}배", s, "5", per_rule, per_src))
+        r.add(Item(G, "PER", f"{per_n:.2f}배", per_pts(per_n), "4", per_rule, per_src))
     elif f.market_cap and f.net_income_owner_ann is not None:
         if f.net_income_owner_ann <= 0:
-            r.add(Item(G, "PER", "적자", 0, "5", "0~5배 5 / 5~10배 3 / 10~15배 2 / 그 외 0", ann_note))
+            r.add(Item(G, "PER", "적자", 0, "4", per_rule, ann_note))
         else:
             per = f.market_cap / f.net_income_owner_ann
-            s = 5 if per < 5 else 3 if per < 10 else 2 if per < 15 else 0
-            r.add(Item(G, "PER", f"{per:.1f}배", s, "5", "0~5배 5 / 5~10배 3 / 10~15배 2 / 그 외 0", ann_note))
+            r.add(Item(G, "PER", f"{per:.1f}배", per_pts(per), "4", per_rule, ann_note))
     else:
-        r.add(Item(G, "PER", "-", 0, "5", "", "시가총액 또는 순이익 확인 불가"))
+        r.add(Item(G, "PER", "-", 0, "4", per_rule, "시가총액 또는 순이익 확인 불가"))
 
-    # ROE
+    # ROE (3점)
+    roe_rule = "10% 이상 3 / 6~10% 2 / 4~6% 1 / 그 외 0"
     if f.net_income_owner_ann is not None and f.owner_equity and f.owner_equity > 0:
         roe = f.net_income_owner_ann / f.owner_equity * 100
-        r.add(Item(G, "ROE", _pct(roe), 3 if roe >= 10 else 0, "3", "10% 이상 3", ann_note))
+        sc = 3 if roe >= 10 else 2 if roe >= 6 else 1 if roe >= 4 else 0
+        r.add(Item(G, "ROE", _pct(roe), sc, "3", roe_rule, ann_note))
     else:
-        r.add(Item(G, "ROE", "-", 0, "3", "10% 이상 3", "자본 또는 순이익 확인 불가"))
+        r.add(Item(G, "ROE", "-", 0, "3", roe_rule, "자본 또는 순이익 확인 불가"))
+
+    # 유동비율 (1점)
+    ca, cl = getattr(f, "current_assets", None), getattr(f, "current_liabilities", None)
+    if getattr(f, "short", None) is None and ca is None:
+        r.add(Item(G, "유동비율", "-", 0, "1", "100% 이상 1", "다음 데이터 갱신 때 계산됩니다"))
+    elif ca is None or not cl or cl <= 0:
+        r.add(Item(G, "유동비율", "-", 0, "1", "100% 이상 1",
+                   "유동자산·유동부채 구분이 없음(금융업 등)"))
+    else:
+        cr = ca / cl * 100
+        r.add(Item(G, "유동비율", _pct(cr, 0), 1 if cr >= 100 else 0, "1", "100% 이상 1"))
 
     # 유보율
     if f.capital_stock and f.capital_stock > 0 and f.retained_earnings is not None:

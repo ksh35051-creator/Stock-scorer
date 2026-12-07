@@ -359,6 +359,8 @@ ACC = {
     "cap_surplus": dict(sj=BS, names=("자본잉여금",), contains=("자본잉여금",)),
     "retained": dict(sj=BS, ids=("ifrs-full_RetainedEarnings",),
                      names=("이익잉여금", "이익잉여금(결손금)", "결손금", "미처분이익잉여금")),
+    "cur_assets": dict(sj=BS, ids=("ifrs-full_CurrentAssets",), names=("유동자산",)),
+    "cur_liab": dict(sj=BS, ids=("ifrs-full_CurrentLiabilities",), names=("유동부채",)),
 }
 
 
@@ -499,6 +501,7 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
         "total_liabilities": get(cur, "liab"), "total_equity": get(cur, "equity"),
         "owner_equity": owner_eq, "capital_stock": get(cur, "cap_stock"),
         "capital_surplus": get(cur, "cap_surplus"), "retained_earnings": get(cur, "retained"),
+        "current_assets": get(cur, "cur_assets"), "current_liabilities": get(cur, "cur_liab"),
         "loss_history": loss_hist,
         "short": short,
         "hist": hist,
@@ -535,6 +538,8 @@ def fundamentals_from_raw(raw: dict, close_price: float) -> tuple[Fundamentals, 
     f.shares = shares  # 수급 강도 계산용
     f.short = raw.get("short")  # 단기 성장률용 (예전 수집분엔 없음)
     f.hist = raw.get("hist")    # 3년 연평균 성장률용
+    f.current_assets = raw.get("current_assets")       # 유동비율용
+    f.current_liabilities = raw.get("current_liabilities")
     return f, warns
 
 
