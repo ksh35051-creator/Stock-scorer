@@ -126,10 +126,37 @@ except Exception as e:  # noqa: BLE001
         st.error(f"상장사 목록을 불러오지 못했습니다. 인증키를 확인해 주세요.\n\n{msg}")
     st.stop()
 
-labels = (corps["corp_name"] + " (" + corps["stock_code"] + ")").tolist()
+# ── 첫 글자(초성·알파벳)로 종목 좁히기 ─────────────────────────────
+CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+DOUBLE = {"ㄲ": "ㄱ", "ㄸ": "ㄷ", "ㅃ": "ㅂ", "ㅆ": "ㅅ", "ㅉ": "ㅈ"}  # 쌍자음은 기본 자음에 묶음
+
+
+def first_letter(name: str) -> str:
+    c = str(name).strip()[:1]
+    if "가" <= c <= "힣":
+        ch = CHOSEONG[(ord(c) - 0xAC00) // 588]
+        return DOUBLE.get(ch, ch)
+    if c.isascii() and c.isalpha():
+        return c.upper()
+    return "기타"
+
+
+corps = corps.assign(first=corps["corp_name"].map(first_letter))
+present = set(corps["first"])
+letters = (["전체"] + [c for c in "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ" if c in present]
+           + [c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if c in present]
+           + (["기타"] if "기타" in present else []))
+if hasattr(st, "pills"):
+    pick = st.pills("첫 글자로 찾기", letters, default="전체")
+else:
+    pick = st.radio("첫 글자로 찾기", letters, horizontal=True)
+pick = pick or "전체"  # 선택을 해제하면 전체
+view = corps if pick == "전체" else corps[corps["first"] == pick].reset_index(drop=True)
+
+labels = (view["corp_name"] + " (" + view["stock_code"] + ")").tolist()
 default = labels.index("삼성전자 (005930)") if "삼성전자 (005930)" in labels else 0
-choice = st.selectbox("종목 선택 (이름이나 코드를 입력해 검색)", labels, index=default)
-row = corps.iloc[labels.index(choice)]
+choice = st.selectbox(f"종목 선택 ({len(labels):,}개 · 이름이나 코드를 입력해 검색)", labels, index=default)
+row = view.iloc[labels.index(choice)]
 code, corp_code, name = row["stock_code"], row["corp_code"], row["corp_name"]
 
 # ── 데이터 수집 ──────────────────────────────────────────────────
