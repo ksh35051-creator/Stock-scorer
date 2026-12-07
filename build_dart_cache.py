@@ -9,7 +9,9 @@ MAX_CALLS 호출 한도 안에서 갱신한다. OpenDART 일일 한도(약 2만 
 """
 import json
 import os
+import subprocess
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -19,6 +21,10 @@ import data_sources as ds  # noqa: E402
 KEY = os.environ.get("DART_API_KEY", "").strip()
 MAX_CALLS = int(os.environ.get("MAX_CALLS", "15000"))
 STALE_DAYS = int(os.environ.get("STALE_DAYS", "7"))
+MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "200"))   # 이 시간이 지나면 저장하고 끝냄
+CHECKPOINT_EVERY = int(os.environ.get("CHECKPOINT_EVERY", "300"))  # 이 종목 수마다 저장소에 중간 저장
+GIT_CHECKPOINT = os.environ.get("GIT_CHECKPOINT") == "1"
+sys.stdout.reconfigure(line_buffering=True)  # 로그가 실시간으로 보이게
 ds.DART_PACE_SEC = 0.1  # 분당 600회 이하로
 
 
@@ -29,7 +35,25 @@ def save(store: dict) -> None:
                             encoding="utf-8")
 
 
+def git_checkpoint(note: str) -> None:
+    """중간 결과를 저장소에 올린다 (작업이 중간에 끊겨도 받은 만큼은 남도록)."""
+    if not GIT_CHECKPOINT:
+        return
+    run = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True)  # noqa: E731
+    run("add", "data/")
+    if run("diff", "--cached", "--quiet").returncode == 0:
+        return
+    run("commit", "-m", f"DART 재무 데이터 갱신 ({note})")
+    for _ in range(3):
+        if run("push").returncode == 0:
+            print(f"  ↳ 저장소에 중간 저장 완료 ({note})")
+            return
+        run("pull", "--rebase", "-X", "theirs")
+    print("  ↳ 중간 저장 push 실패 (다음 저장 때 다시 시도)")
+
+
 def main() -> int:
+    started = time.monotonic()
     if not KEY:
         print("DART_API_KEY가 없습니다. GitHub 저장소 Settings → Secrets에 넣어 주세요.")
         return 1
@@ -57,6 +81,9 @@ def main() -> int:
         if ds.DART_CALLS > MAX_CALLS - 30:
             stop_reason = f"호출 한도 {MAX_CALLS:,}건 도달"
             break
+        if (time.monotonic() - started) / 60 > MAX_MINUTES:
+            stop_reason = f"실행 시간 {MAX_MINUTES:.0f}분 도달"
+            break
         try:
             raw = ds.fetch_fundamentals_raw(KEY, row["corp_code"])
             raw["ok"] = True
@@ -73,11 +100,15 @@ def main() -> int:
         raw["corp_name"] = row["corp_name"]
         items[row["stock_code"]] = raw
         done += 1
-        if done % 200 == 0:
+        if done % 50 == 0:
+            mins = (time.monotonic() - started) / 60
+            print(f"  … {done:,}/{len(todo):,}개 처리 (성공 {ok:,}), 호출 {ds.DART_CALLS:,}건, {mins:.0f}분 경과")
+        if done % CHECKPOINT_EVERY == 0:
             save(store)
-            print(f"  … {done:,}개 처리 (성공 {ok:,}), 호출 {ds.DART_CALLS:,}건")
+            git_checkpoint(f"{done:,}개 처리")
 
     save(store)
+    git_checkpoint("완료" if not stop_reason else "중단")
     have = sum(1 for v in items.values() if v.get("ok"))
     print(f"이번 실행: {done:,}개 처리, 성공 {ok:,}개, OpenDART 호출 {ds.DART_CALLS:,}건")
     print(f"저장된 종목: {len(items):,}개 (재무 값 있음 {have:,}개) / 상장사 {len(corps):,}개")
