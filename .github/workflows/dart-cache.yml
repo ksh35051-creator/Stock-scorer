@@ -21,14 +21,14 @@ jobs:
           python-version: "3.12"
       - name: 라이브러리 설치
         run: pip install pandas requests lxml numpy
-      - name: OpenDART에서 받기
+      - name: OpenDART에서 받기 (300종목마다 중간 저장)
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           MAX_CALLS: "15000"
-        run: python build_dart_cache.py
-      - name: data 폴더 저장
+          MAX_MINUTES: "240"
+          GIT_CHECKPOINT: "1"
+          PYTHONUNBUFFERED: "1"
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/
-          git diff --cached --quiet || (git commit -m "DART 재무 데이터 갱신 $(date -u +%F)" && git push)
+          python build_dart_cache.py
