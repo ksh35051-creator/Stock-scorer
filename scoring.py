@@ -258,34 +258,62 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
     else:
         r.add(Item(G, "유보율", "-", 0, "2", "", "자본금·잉여금 확인 불가"))
 
-    # 영업이익 개선
-    cur, prev = f.op_income_ann, f.op_income_prev
-    rule_op = "증가율 20%↑ 6 / 10~20% 4 / 0~10% 2 / 감소 0 / 흑자전환 6 / 적자축소 1"
-    if cur is None or prev is None:
-        r.add(Item(G, "실적 개선: 영업이익", "-", 0, "6", rule_op, "영업이익 확인 불가"))
-    else:
-        if prev <= 0 < cur:
-            s, v = 6, "흑자 전환"
-        elif prev < 0 and cur < 0:
-            s, v = (1, "적자 축소") if cur > prev else (0, "적자 확대")
-        elif prev > 0 and cur <= 0:
-            s, v = 0, "적자 전환"
-        else:
-            g = _growth(cur, prev)
-            s = 6 if g >= 20 else 4 if g >= 10 else 2 if g >= 0 else 0
-            v = _pct(g)
-        r.add(Item(G, "실적 개선: 영업이익", v, s, "6", rule_op,
-                   f"직전 사업연도 대비{(' · ' + ann_note) if ann_note else ''}"))
+    # ── 성장성: 단기 성장률(매출 3·영업이익 3) + 3년 연평균 성장률(매출 3·영업이익 3)
+    def tier(g, hi, mid):
+        return 3 if g >= hi else 2 if g >= mid else 1 if g >= 0 else 0
 
-    # 매출 개선
-    g = _growth(f.revenue_ann, f.revenue_prev)
+    short = getattr(f, "short", None)
+    if short:
+        basis = short.get("basis", "")
+        s_rev, s_rev_prev, s_op, s_op_prev = short.get("rev"), short.get("rev_prev"), short.get("op"), short.get("op_prev")
+    else:  # 예전 방식으로 수집된 데이터
+        basis = f"직전 사업연도 대비{(' · ' + ann_note) if ann_note else ''} (다음 데이터 갱신 때 같은 기간 비교로 바뀜)"
+        s_rev, s_rev_prev, s_op, s_op_prev = f.revenue_ann, f.revenue_prev, f.op_income_ann, f.op_income_prev
+
+    rule_rev = "증가율 10%↑ 3 / 5~10% 2 / 0~5% 1 / 감소 0"
+    g = _growth(s_rev, s_rev_prev)
     if g is None:
-        r.add(Item(G, "실적 개선: 매출", "-", 0, "6", "", "매출 확인 불가"))
+        r.add(Item(G, "단기 성장: 매출", "-", 0, "3", rule_rev, "매출 확인 불가"))
     else:
-        s = 6 if g >= 10 else 4 if g >= 5 else 2 if g >= 0 else 0
-        r.add(Item(G, "실적 개선: 매출", _pct(g), s, "6",
-                   "증가율 10%↑ 6 / 5~10% 4 / 0~5% 2 / 감소 0",
-                   f"직전 사업연도 대비{(' · ' + ann_note) if ann_note else ''}"))
+        r.add(Item(G, "단기 성장: 매출", _pct(g), tier(g, 10, 5), "3", rule_rev, basis))
+
+    rule_op = "증가율 20%↑ 3 / 10~20% 2 / 0~10% 1 / 감소 0 / 흑자전환 2 / 적자축소 1"
+    if s_op is None or s_op_prev is None:
+        r.add(Item(G, "단기 성장: 영업이익", "-", 0, "3", rule_op, "영업이익 확인 불가"))
+    else:
+        if s_op_prev <= 0 < s_op:
+            sc, v = 2, "흑자 전환"
+        elif s_op_prev < 0 and s_op < 0:
+            sc, v = (1, "적자 축소") if s_op > s_op_prev else (0, "적자 확대")
+        elif s_op_prev > 0 and s_op <= 0:
+            sc, v = 0, "적자 전환"
+        else:
+            g = _growth(s_op, s_op_prev)
+            sc, v = tier(g, 20, 10), _pct(g)
+        r.add(Item(G, "단기 성장: 영업이익", v, sc, "3", rule_op, basis))
+
+    hist = getattr(f, "hist", None) or {}
+    for idx, label, hi, mid in ((0, "매출", 10, 5), (1, "영업이익", 20, 10)):
+        name = f"3년 연평균: {label}"
+        rule = f"연평균 {hi}%↑ 3 / {mid}~{hi}% 2 / 0~{mid}% 1 / 감소 0" + (" (시작·끝 연도 적자면 0)" if idx else "")
+        years = sorted(int(y) for y, v in hist.items() if v and v[idx] is not None)
+        if not years:
+            note = "다음 데이터 갱신 때 계산됩니다" if not hist else f"{label} 확인 불가"
+            r.add(Item(G, name, "-", 0, "3", rule, note))
+            continue
+        end = years[-1]
+        start = end - 3 if end - 3 in years else end - 2 if end - 2 in years else None
+        if start is None:
+            r.add(Item(G, name, "-", 0, "3", rule, "비교할 과거 사업연도 실적 없음"))
+            continue
+        n = end - start
+        v0, v1 = hist[str(start)][idx], hist[str(end)][idx]
+        note = f"{start}→{end} 사업연도" + ("" if n == 3 else " (3년 전 실적이 없어 2년 기준)")
+        if v0 <= 0 or v1 <= 0:
+            r.add(Item(G, name, "계산 불가(적자 포함)", 0, "3", rule, note))
+        else:
+            cagr = ((v1 / v0) ** (1 / n) - 1) * 100
+            r.add(Item(G, name, _pct(cagr), tier(cagr, hi, mid), "3", rule, note))
 
     # 부채비율
     rule_d = "100% 미만 3 / 100~200% 0 / 200~250% -2 / 250% 초과 -5"

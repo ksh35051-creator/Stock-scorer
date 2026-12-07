@@ -422,9 +422,9 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
 
     # 직전 사업연도 사업보고서 (손실 이력·성장률 비교용)
     if is_annual:
-        ann_df, base_year = cur, year
+        ann_df, base_year, ann_fs = cur, year, fs
     else:
-        ann_df, _ = fetch_fs(api_key, corp_code, year - 1, "11011", (fs, "CFS", "OFS"))
+        ann_df, ann_fs = fetch_fs(api_key, corp_code, year - 1, "11011", (fs, "CFS", "OFS"))
         base_year = year - 1
         if ann_df is None:
             warns.append(f"{year - 1}년 사업보고서를 찾지 못해 성장률·손실이력 일부를 계산하지 못했습니다.")
@@ -433,6 +433,35 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
         rev_prev, op_prev = get(cur, "revenue", "frmtrm_amount"), get(cur, "op", "frmtrm_amount")
     else:
         rev_prev, op_prev = get(ann_df, "revenue"), get(ann_df, "op")
+
+    # 단기 성장률: 같은 기간끼리 비교 (분기·반기는 올해 누적 vs 작년 같은 기간 누적)
+    def prev_cum(key):
+        v = get(cur, key, "frmtrm_add_amount")
+        if v is None and months == 3:  # 1분기 보고서는 누적 칸이 없을 수 있음
+            v = get(cur, key, "frmtrm_q_amount")
+            if v is None:
+                v = get(cur, key, "frmtrm_amount")
+        return v
+
+    if is_annual:
+        short = {"basis": "직전 사업연도 대비",
+                 "rev": get(cur, "revenue"), "rev_prev": get(cur, "revenue", "frmtrm_amount"),
+                 "op": get(cur, "op"), "op_prev": get(cur, "op", "frmtrm_amount")}
+    else:
+        short = {"basis": f"작년 같은 기간({months}개월 누적) 대비",
+                 "rev": flow(cur, "revenue", False), "rev_prev": prev_cum("revenue"),
+                 "op": flow(cur, "op", False), "op_prev": prev_cum("op")}
+
+    # 최근 사업연도 실적 (3년 연평균 성장률용): 연도 → [매출, 영업이익]
+    hist = {}
+    if ann_df is not None:
+        for col, yr in (("thstrm_amount", base_year), ("frmtrm_amount", base_year - 1),
+                        ("bfefrmtrm_amount", base_year - 2)):
+            hist[str(yr)] = [get(ann_df, "revenue", col), get(ann_df, "op", col)]
+        old, _ = fetch_fs(api_key, corp_code, base_year - 1, "11011", (ann_fs, "CFS", "OFS"))
+        if old is not None:  # 1년 전 사업보고서의 전전기 = 3년 전
+            hist[str(base_year - 3)] = [get(old, "revenue", "bfefrmtrm_amount"),
+                                        get(old, "op", "bfefrmtrm_amount")]
 
     loss_hist = []
     if ann_df is not None:
@@ -471,6 +500,8 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
         "owner_equity": owner_eq, "capital_stock": get(cur, "cap_stock"),
         "capital_surplus": get(cur, "cap_surplus"), "retained_earnings": get(cur, "retained"),
         "loss_history": loss_hist,
+        "short": short,
+        "hist": hist,
         **_shares_fields(api_key, corp_code, year, rc),
         "warns": warns,
     }
@@ -502,6 +533,8 @@ def fundamentals_from_raw(raw: dict, close_price: float) -> tuple[Fundamentals, 
         loss_history=[tuple(x) for x in raw.get("loss_history", [])],
     )
     f.shares = shares  # 수급 강도 계산용
+    f.short = raw.get("short")  # 단기 성장률용 (예전 수집분엔 없음)
+    f.hist = raw.get("hist")    # 3년 연평균 성장률용
     return f, warns
 
 

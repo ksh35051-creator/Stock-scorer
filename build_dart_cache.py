@@ -84,7 +84,12 @@ def main() -> int:
         del items[gone]
 
     cutoff = (date.today() - timedelta(days=STALE_DAYS)).isoformat()
-    todo = corps[[items.get(c, {}).get("fetched_at", "") < cutoff for c in corps["stock_code"]]].copy()
+    def stale(c):
+        v = items.get(c, {})
+        # 예전 형식(연도별 실적이 없는) 데이터도 다시 받는다
+        return v.get("fetched_at", "") < cutoff or (v.get("ok") and "hist" not in v)
+
+    todo = corps[[stale(c) for c in corps["stock_code"]]].copy()
     todo["_age"] = [items.get(c, {}).get("fetched_at", "") for c in todo["stock_code"]]
     todo = todo.sort_values("_age")  # 없는 종목 → 오래된 종목 순
     print(f"갱신 대상 {len(todo):,}개 (기준: {STALE_DAYS}일 경과 또는 신규)")
@@ -106,7 +111,7 @@ def main() -> int:
     # 재무 값은 있는데 발행주식수만 빠진 종목은 주식수만 다시 받는다 (1건씩, 응답이 작음)
     corp_of = dict(zip(corps["stock_code"], corps["corp_code"]))
     fix = [c for c, v in items.items() if v.get("ok") and not v.get("shares") and c in corp_of
-           and ds.report_of(v.get("report_label"))]
+           and "hist" in v and ds.report_of(v.get("report_label"))]
     if fix:
         print(f"발행주식수 보충 대상 {len(fix):,}개")
 
