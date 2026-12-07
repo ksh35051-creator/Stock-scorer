@@ -28,15 +28,14 @@ jobs:
           import os, requests, pandas as pd
           key = os.environ["DART_API_KEY"]
           corps = pd.read_csv("data/corp_codes.csv", dtype=str).set_index("stock_code")
-          for code in ("105560", "024110", "032830", "000810", "016360", "138040"):
+          for code in ("105560", "024110", "323410", "032830", "000810", "016360", "006800"):
               cc, name = corps.loc[code, "corp_code"], corps.loc[code, "corp_name"]
               j = requests.get("https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json", timeout=120,
                                params={"crtfc_key": key, "corp_code": cc, "bsns_year": "2026",
                                        "reprt_code": "11014", "fs_div": "CFS"}).json()
               rows = [r for r in j.get("list", []) if r.get("sj_div") in ("IS", "CIS")]
               print(f"== {name} ({code}) status={j.get('status')} 손익 계정 {len(rows)}개")
-              for r in rows[:22]:
-                  print(f"   {r.get('sj_div')} | {r.get('account_id')} | {r.get('account_nm')} | 누적 {r.get('thstrm_add_amount')} | 전기누적 {r.get('frmtrm_add_amount')}")
+              print("   " + " / ".join(f"{r.get('account_nm')}[{(r.get('thstrm_add_amount') or r.get('thstrm_amount') or '')[:-8] or '0'}억]" for r in rows))
       - name: 접속 테스트
         timeout-minutes: 5
         run: python check_access.py
