@@ -222,8 +222,17 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
     G = "기본적 분석"
     ann_note = "" if f.months == 12 else f"{f.months}개월 누적 연환산"
 
-    # PER
-    if f.market_cap and f.net_income_owner_ann is not None:
+    # PER: 네이버 증권 PER(최근 4분기 EPS 기준)을 먼저 쓰고, 없으면 직접 계산
+    per_rule = "0~5배 5 / 5~10배 3 / 10~15배 2 / 그 외 0"
+    per_n, eps_n = getattr(f, "per_naver", None), getattr(f, "eps_naver", None)
+    per_date = getattr(f, "per_naver_date", "")
+    per_src = "네이버 증권, 최근 4분기 실적" + (f" ({per_date} 기준)" if per_date else "")
+    if eps_n is not None and eps_n <= 0:
+        r.add(Item(G, "PER", "적자", 0, "5", per_rule, per_src))
+    elif per_n is not None and per_n > 0:
+        s = 5 if per_n < 5 else 3 if per_n < 10 else 2 if per_n < 15 else 0
+        r.add(Item(G, "PER", f"{per_n:.2f}배", s, "5", per_rule, per_src))
+    elif f.market_cap and f.net_income_owner_ann is not None:
         if f.net_income_owner_ann <= 0:
             r.add(Item(G, "PER", "적자", 0, "5", "0~5배 5 / 5~10배 3 / 10~15배 2 / 그 외 0", ann_note))
         else:

@@ -175,6 +175,42 @@ def get_net_buy_20d(code: str) -> tuple[Optional[float], str]:
 
 
 # ──────────────────────────────────────────────────────────────
+# 네이버 증권 종목 지표 (PER·EPS·시가총액)
+# ──────────────────────────────────────────────────────────────
+def _won(text: Optional[str]) -> Optional[float]:
+    """'1,087조 9,924억' → 원 단위 숫자"""
+    if not text:
+        return None
+    total, found = 0.0, False
+    for unit, mul in (("조", 1e12), ("억", 1e8)):
+        m = re.search(r"([\d,]+)\s*" + unit, text)
+        if m:
+            total += float(m.group(1).replace(",", "")) * mul
+            found = True
+    return total if found else None
+
+
+def get_naver_indicators(code: str) -> dict:
+    """네이버 증권(모바일)이 보여주는 PER·EPS(최근 4분기 합산 기준)와 시가총액"""
+    url = f"https://m.stock.naver.com/api/stock/{code}/integration"
+    res = requests.get(url, headers={**HEADERS, "Referer": "https://m.stock.naver.com/"}, timeout=10)
+    res.raise_for_status()
+    infos = {t.get("code"): t for t in res.json().get("totalInfos", [])}
+
+    def num(key):
+        v = (infos.get(key) or {}).get("value") or ""
+        m = re.search(r"-?[\d,]+(?:\.\d+)?", v)
+        return _num(m.group(0)) if m else None  # 'N/A' 등은 None
+
+    return {
+        "per": num("per"),
+        "eps": num("eps"),
+        "per_date": ((infos.get("per") or {}).get("valueDesc") or "").rstrip("."),
+        "market_cap": _won((infos.get("marketValue") or {}).get("value")),
+    }
+
+
+# ──────────────────────────────────────────────────────────────
 # OpenDART
 # ──────────────────────────────────────────────────────────────
 def load_corp_list(api_key: str, force: bool = False) -> pd.DataFrame:

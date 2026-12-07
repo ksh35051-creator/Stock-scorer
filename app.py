@@ -95,6 +95,14 @@ def prices(code):
     return ds.get_prices(code)
 
 
+@st.cache_data(ttl=1800, show_spinner="네이버 지표 불러오는 중…")
+def naver_ind(code):
+    try:
+        return ds.get_naver_indicators(code), ""
+    except Exception as e:  # noqa: BLE001
+        return {}, f"네이버 PER·시가총액을 불러오지 못했습니다: {e}"
+
+
 @st.cache_data(ttl=1800, show_spinner="수급 불러오는 중…")
 def net_buy(code):
     return ds.get_net_buy_20d(code)
@@ -175,6 +183,17 @@ try:
 except Exception as e:  # noqa: BLE001
     fund, shares = None, None
     warnings.append(f"재무제표를 불러오지 못했습니다: {safe_msg(e)}")
+
+ind, ind_msg = naver_ind(code)
+if ind_msg:
+    warnings.append(ind_msg)
+if fund is not None:
+    fund.per_naver, fund.eps_naver = ind.get("per"), ind.get("eps")
+    fund.per_naver_date = ind.get("per_date", "")
+if not shares and ind.get("market_cap"):
+    shares = ind["market_cap"] / close  # 발행주식수 대신 시가총액 ÷ 현재가 (수급 강도 계산용)
+if ind.get("per") is not None or ind.get("eps") is not None or ind.get("market_cap"):
+    warnings = [w for w in warnings if "발행주식수를 찾지 못해" not in w]
 
 nb, nb_msg = net_buy(code)
 if nb_msg:
