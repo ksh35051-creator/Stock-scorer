@@ -213,10 +213,28 @@ total = tech.total + (fs.total if fs else 0)
 
 # ── 요약 ────────────────────────────────────────────────────────
 st.subheader(f"{name} ({code})")
+TECH_LOW, FUND_LOW = 25, 10  # 이 점수 미만이면 연한 빨간색으로 주의 표시
+
+
+def score_card(col, label, value, low, low_note):
+    """점수 상자. 기준 미만이면 연한 빨간 배경과 주의 문구를 붙인다."""
+    style = ("background:rgba(255,75,75,0.15);border:1px solid rgba(255,75,75,0.55);"
+             if low else "border:1px solid rgba(128,128,128,0.25);")
+    note = f'<div style="font-size:0.8rem;color:#ff4b4b;margin-top:2px">⚠️ {low_note}</div>' if low else ""
+    col.markdown(
+        f'<div style="{style}border-radius:8px;padding:8px 12px">'
+        f'<div style="font-size:0.875rem;opacity:0.8">{label}</div>'
+        f'<div style="font-size:2.1rem;line-height:1.25">{value}</div>{note}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("총점", f"{total:.0f} / 100")
-c2.metric("기술적 분석", f"{tech.total:.0f} / 70")
-c3.metric("기본적 분석", f"{fs.total:.0f} / 30" if fs else "계산 불가")
+score_card(c2, "기술적 분석", f"{tech.total:.0f} / 70", tech.total < TECH_LOW,
+           f"{TECH_LOW}점 미만 · 주의 필요")
+score_card(c3, "기본적 분석", f"{fs.total:.0f} / 30" if fs else "계산 불가",
+           fs is not None and fs.total < FUND_LOW, f"{FUND_LOW}점 미만 · 주의 필요")
 c4.metric("현재가", f"{close:,.0f}원", help=f"기준일 {px.index[-1]:%Y-%m-%d}")
 
 trend = sum(i.score for i in tech.items if i.group == "② 추세전환")
