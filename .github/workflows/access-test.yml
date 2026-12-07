@@ -19,26 +19,24 @@ jobs:
           python-version: "3.12"
       - name: 라이브러리 설치
         run: pip install pandas requests lxml numpy
-      - name: 네이버 종목 지표(PER 등) 확인
+      - name: 금융회사 손익계산서 계정명 확인
         continue-on-error: true
         shell: python
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
-          import json, requests
-          H = {"User-Agent": "Mozilla/5.0", "Referer": "https://m.stock.naver.com/"}
-          for code in ("005930", "035720", "101160"):
-              for u in (f"https://m.stock.naver.com/api/stock/{code}/integration",
-                        f"https://m.stock.naver.com/api/stock/{code}/basic"):
-                  r = requests.get(u, headers=H, timeout=15)
-                  print("==", u, r.status_code, len(r.text))
-                  try:
-                      j = r.json()
-                  except Exception:
-                      print(r.text[:300]); continue
-                  print("  최상위 키:", list(j.keys())[:40])
-                  for t in j.get("totalInfos", []):
-                      print("   ", t.get("code"), "|", t.get("key"), "|", t.get("value"), "|", t.get("valueDesc", ""))
-                  if "basic" in u:
-                      print("  ", json.dumps({k: j[k] for k in list(j)[:30]}, ensure_ascii=False)[:1500])
+          import os, requests, pandas as pd
+          key = os.environ["DART_API_KEY"]
+          corps = pd.read_csv("data/corp_codes.csv", dtype=str).set_index("stock_code")
+          for code in ("105560", "024110", "032830", "000810", "016360", "138040"):
+              cc, name = corps.loc[code, "corp_code"], corps.loc[code, "corp_name"]
+              j = requests.get("https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json", timeout=120,
+                               params={"crtfc_key": key, "corp_code": cc, "bsns_year": "2026",
+                                       "reprt_code": "11014", "fs_div": "CFS"}).json()
+              rows = [r for r in j.get("list", []) if r.get("sj_div") in ("IS", "CIS")]
+              print(f"== {name} ({code}) status={j.get('status')} 손익 계정 {len(rows)}개")
+              for r in rows[:22]:
+                  print(f"   {r.get('sj_div')} | {r.get('account_id')} | {r.get('account_nm')} | 누적 {r.get('thstrm_add_amount')} | 전기누적 {r.get('frmtrm_add_amount')}")
       - name: 접속 테스트
         timeout-minutes: 5
         run: python check_access.py
