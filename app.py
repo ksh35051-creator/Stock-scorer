@@ -74,7 +74,15 @@ def safe_msg(e) -> str:
 @st.cache_data(ttl=3600, show_spinner="상장사 목록 불러오는 중…")
 def corp_list(key):
     cached = ds.load_cached_corp_list()
-    return cached if cached is not None else ds.load_corp_list(key)
+    if cached is None:
+        return ds.load_corp_list(key)
+    store = ds.load_cached_fundamentals() or {"items": {}}
+
+    def gone(code):  # 최근 정기보고서가 없는 회사(대부분 상장폐지)는 목록에서 뺀다
+        err = store["items"].get(code, {}).get("error", "")
+        return "정기보고서" in err
+
+    return cached[[not gone(c) for c in cached["stock_code"]]].reset_index(drop=True)
 
 
 @st.cache_data(ttl=3600, show_spinner="재무 데이터 불러오는 중…")

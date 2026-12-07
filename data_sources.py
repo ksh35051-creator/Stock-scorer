@@ -241,8 +241,25 @@ def fetch_fs(api_key: str, corp_code: str, year: int, reprt: str,
     return None, ""
 
 
+NO_PERIODIC_MSG = "최근 1년여 동안 제출한 정기보고서가 없습니다(상장폐지·신규상장 등)."
+
+
+def has_recent_periodic_report(api_key: str, corp_code: str) -> bool:
+    """공시검색(작은 응답)으로 최근 정기보고서가 있는지 먼저 본다.
+    상장폐지 회사에 재무제표를 여러 번 헛되이 요청하지 않기 위해서다."""
+    j = _dart_get("list", {"crtfc_key": api_key, "corp_code": corp_code, "pblntf_ty": "A",
+                           "bgn_de": (date.today() - timedelta(days=500)).strftime("%Y%m%d"),
+                           "page_count": "1"})
+    st = j.get("status")
+    if st in ("010", "011", "012", "020", "901"):
+        raise DataError(f"OpenDART 오류 {st}: {j.get('message')}")
+    return st == "000" and int(j.get("total_count") or 0) > 0
+
+
 def latest_report(api_key: str, corp_code: str):
     """가장 최근에 제출된 정기보고서를 찾는다."""
+    if not has_recent_periodic_report(api_key, corp_code):
+        raise DataError(NO_PERIODIC_MSG)
     y = date.today().year
     candidates = [(y, "11014"), (y, "11012"), (y, "11013"), (y - 1, "11011"),
                   (y - 1, "11014"), (y - 1, "11012"), (y - 1, "11013"), (y - 2, "11011")]
