@@ -399,6 +399,20 @@ def flow(df, key, is_annual: bool) -> Optional[float]:
     return v if v is not None else get(df, key)
 
 
+def _shares_from_row(r: dict) -> Optional[float]:
+    """발행주식 총수. 회사마다 채운 칸이 달라 여러 칸을 차례로 본다."""
+    v = _num(r.get("istc_totqy"))  # 발행주식의 총수(Ⅱ-Ⅲ)
+    if v:
+        return v
+    issued, retired = _num(r.get("now_to_isu_stock_totqy")), _num(r.get("now_to_dcrs_stock_totqy"))
+    if issued:  # 현재까지 발행한 주식 총수 - 감소한 주식 총수
+        return issued - (retired or 0)
+    flo, tre = _num(r.get("distb_stock_co")), _num(r.get("tesstk_co"))
+    if flo:  # 유통주식수 + 자기주식수
+        return flo + (tre or 0)
+    return None
+
+
 def get_shares_status(api_key: str, corp_code: str, year: int, reprt: str) -> tuple[Optional[float], str]:
     """발행주식수(보통주)와, 못 찾았을 때 그 이유(OpenDART 응답 상태)"""
     st, msg = "", ""
@@ -411,10 +425,13 @@ def get_shares_status(api_key: str, corp_code: str, year: int, reprt: str) -> tu
             for key in ("보통", "합계"):
                 for r in rows:
                     if key in (r.get("se") or ""):
-                        v = _num(r.get("istc_totqy"))
+                        v = _shares_from_row(r)
                         if v:
                             return v, st
-            return None, "000(보통주 행 없음)"
+            # 어느 칸에도 값이 없을 때: 다음에 원인을 볼 수 있게 행 이름과 값을 남긴다
+            brief = "; ".join(f"{r.get('se')}:{r.get('istc_totqy')}/{r.get('now_to_isu_stock_totqy')}"
+                              f"/{r.get('distb_stock_co')}" for r in rows[:4])
+            return None, f"000(보통주 행 없음) [{brief}]"
         if st in ("010", "011", "012", "020", "901"):
             raise DataError(f"OpenDART 오류 {st}: {msg}")
         if st == "013":
