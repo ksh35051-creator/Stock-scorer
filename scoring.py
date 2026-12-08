@@ -314,18 +314,27 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
         r.add(Item(G, "단기 성장: 영업이익", v, sc, "3", rule_op, basis))
 
     hist = getattr(f, "hist", None) or {}
+    short_vals = {0: (s_rev, s_rev_prev), 1: (s_op, s_op_prev)}
     for idx, label, hi, mid in ((0, "매출", 10, 5), (1, "영업이익", 20, 10)):
         name = f"3년 연평균: {label}"
-        rule = f"연평균 {hi}%↑ 3 / {mid}~{hi}% 2 / 0~{mid}% 1 / 감소 0" + (" / 매년 적자 축소 1 (그 밖에 적자 포함 0)" if idx else "")
+        rule = (f"연평균 {hi}%↑ 3 / {mid}~{hi}% 2 / 0~{mid}% 1 / 감소 0"
+                + (" / 매년 적자 축소 1 (그 밖에 적자 포함 0)" if idx else "")
+                + f" · 과거 실적이 없으면 단기 성장률을 2배 기준({hi * 2}%↑ 3 / {mid * 2}~{hi * 2}% 2 / 0~{mid * 2}% 1)으로 평가")
         years = sorted(int(y) for y, v in hist.items() if v and v[idx] is not None)
-        if not years:
-            note = "다음 데이터 갱신 때 계산됩니다" if not hist else f"{label} 확인 불가"
-            r.add(Item(G, name, "-", 0, "3", rule, note))
-            continue
-        end = years[-1]
-        start = end - 3 if end - 3 in years else end - 2 if end - 2 in years else None
+        end = years[-1] if years else None
+        start = None if end is None else end - 3 if end - 3 in years else end - 2 if end - 2 in years else None
         if start is None:
-            r.add(Item(G, name, "-", 0, "3", rule, "비교할 과거 사업연도 실적 없음"))
+            # 비교할 과거 실적이 없으면 단기 성장률로 대신 평가하되 기준을 2배로 엄격하게
+            cur, prev = short_vals[idx]
+            why = "다음 데이터 갱신 전이라" if not hist else "비교할 과거 사업연도 실적이 없어"
+            fb_note = f"{why} 단기 성장률을 2배 기준으로 대신 평가"
+            if cur is None or prev is None:
+                r.add(Item(G, name, "-", 0, "3", rule, f"{why} 단기 성장률로 대신하려 했으나 {label} 확인 불가"))
+            elif prev <= 0 or cur <= 0:
+                r.add(Item(G, name, "단기 적자 포함", 0, "3", rule, fb_note + " (적자가 끼면 0)"))
+            else:
+                g = _growth(cur, prev)
+                r.add(Item(G, name, f"단기 {_pct(g)}", tier(g, hi * 2, mid * 2), "3", rule, fb_note))
             continue
         n = end - start
         v0, v1 = hist[str(start)][idx], hist[str(end)][idx]
