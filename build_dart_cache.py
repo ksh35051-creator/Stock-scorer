@@ -42,10 +42,11 @@ def _clean(x):
 
 
 def save(store: dict) -> None:
+    # 주의: store["items"]를 새 dict로 바꾸면 main()의 items 변수와 연결이 끊겨
+    # 이후 결과가 저장되지 않는다. 저장할 때만 정리한 사본을 만든다.
     ds.DATA_DIR.mkdir(exist_ok=True)
-    store["items"] = _clean(store["items"])
     store["updated_at"] = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M KST")
-    ds.FUND_FILE.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+    ds.FUND_FILE.write_text(json.dumps(_clean(store), ensure_ascii=False, separators=(",", ":"), allow_nan=False),
                             encoding="utf-8")
 
 
