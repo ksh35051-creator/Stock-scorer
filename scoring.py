@@ -316,7 +316,7 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
     hist = getattr(f, "hist", None) or {}
     for idx, label, hi, mid in ((0, "매출", 10, 5), (1, "영업이익", 20, 10)):
         name = f"3년 연평균: {label}"
-        rule = f"연평균 {hi}%↑ 3 / {mid}~{hi}% 2 / 0~{mid}% 1 / 감소 0" + (" (시작·끝 연도 적자면 0)" if idx else "")
+        rule = f"연평균 {hi}%↑ 3 / {mid}~{hi}% 2 / 0~{mid}% 1 / 감소 0" + (" / 매년 적자 축소 1 (그 밖에 적자 포함 0)" if idx else "")
         years = sorted(int(y) for y, v in hist.items() if v and v[idx] is not None)
         if not years:
             note = "다음 데이터 갱신 때 계산됩니다" if not hist else f"{label} 확인 불가"
@@ -333,7 +333,15 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
         if idx == 0 and getattr(f, "revenue_basis", ""):
             note += f" · {f.revenue_basis}"
         if v0 <= 0 or v1 <= 0:
-            r.add(Item(G, name, "계산 불가(적자 포함)", 0, "3", rule, note))
+            # 영업이익: 기간 내 매년 적자이면서 적자 폭이 해마다 줄었으면 1점
+            seq = [hist.get(str(y)) for y in range(start, end + 1)]
+            vals = [s[idx] if s and s[idx] is not None else None for s in seq]
+            shrinking = (idx == 1 and None not in vals and all(v < 0 for v in vals)
+                         and all(b > a for a, b in zip(vals, vals[1:])))
+            if shrinking:
+                r.add(Item(G, name, "적자 매년 축소", 1, "3", rule, note))
+            else:
+                r.add(Item(G, name, "계산 불가(적자 포함)", 0, "3", rule, note))
         else:
             cagr = ((v1 / v0) ** (1 / n) - 1) * 100
             r.add(Item(G, name, _pct(cagr), tier(cagr, hi, mid), "3", rule, note))
