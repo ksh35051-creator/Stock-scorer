@@ -92,7 +92,7 @@ def corp_list(key):
     return cached[[not gone(c) for c in cached["stock_code"]]].reset_index(drop=True)
 
 
-@st.cache_data(ttl=3600, show_spinner="재무 데이터 불러오는 중…")
+@st.cache_data(ttl=600, show_spinner="재무 데이터 불러오는 중…")
 def fund_store():
     return ds.load_cached_fundamentals()
 
@@ -115,7 +115,7 @@ def net_buy(code):
     return ds.get_net_buy_20d(code)
 
 
-@st.cache_data(ttl=21600, show_spinner="재무제표 불러오는 중…")
+@st.cache_data(ttl=600, show_spinner="재무제표 불러오는 중…")
 def fundamentals(key, code, corp_code, close):
     store = fund_store()
     if store is not None:
