@@ -555,8 +555,23 @@ def fetch_fundamentals_raw(api_key: str, corp_code: str) -> dict:
 
 
 def _shares_fields(api_key: str, corp_code: str, year: int, rc: str) -> dict:
-    shares, st = get_shares_status(api_key, corp_code, year, rc)
-    return {"shares": shares} if shares else {"shares": None, "shares_status": st}
+    """발행주식수. 분기보고서에는 주식 총수 표가 비어 있는 회사가 많아,
+    없으면 반기보고서 → 직전 사업보고서 순으로 찾는다."""
+    tries = [(year, rc)]
+    if rc in ("11013", "11014"):
+        tries.append((year, "11012"))
+    if rc != "11011":
+        tries.append((year - 1, "11011"))
+    first_st = ""
+    for y, r in tries:
+        shares, st = get_shares_status(api_key, corp_code, y, r)
+        if shares:
+            out = {"shares": shares}
+            if (y, r) != (year, rc):
+                out["shares_source"] = f"{y}년 {REPORT_NAME[r]}"
+            return out
+        first_st = first_st or st
+    return {"shares": None, "shares_status": first_st}
 
 
 def report_of(label: str) -> Optional[tuple[int, str]]:
