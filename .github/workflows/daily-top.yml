@@ -1,0 +1,31 @@
+name: 일일 총점 상위 종목 집계
+
+on:
+  schedule:
+    - cron: "0 15 * * *"   # 매일 0시 (한국시간). GitHub 사정으로 몇십 분 늦게 시작될 수 있음
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: daily-top
+
+jobs:
+  rank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 라이브러리 설치
+        run: pip install pandas requests lxml numpy
+      - name: 전 종목 점수 계산 후 상위 종목 저장
+        env:
+          GIT_PUSH: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python rank_daily.py
