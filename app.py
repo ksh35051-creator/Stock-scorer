@@ -2,6 +2,7 @@
 국내주식 점수 평가 앱 (기술적 분석 70 + 기본적 분석 30)
 실행:  streamlit run app.py
 """
+import json
 import os
 import re
 from pathlib import Path
@@ -157,20 +158,55 @@ def first_letter(name: str) -> str:
 
 
 corps = corps.assign(first=corps["corp_name"].map(first_letter))
+st.session_state.setdefault("letter", "전체")
+
+
+# ── 오늘의 총점 상위 5 (GitHub Actions가 매일 0시에 전 종목을 계산해 둔 결과) ──
+@st.cache_data(ttl=600)
+def daily_top():
+    f = ds.DATA_DIR / "daily_top.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def show_stock(label: str):
+    st.session_state["letter"] = "전체"
+    st.session_state["stock_choice"] = label
+
+
+top = daily_top()
+if top and top.get("top"):
+    with st.container(border=True):
+        st.markdown("#### 🏆 총점 상위 5")
+        st.caption(f"{top['as_of']} 집계 · 주가 기준일 {top['price_date']} · "
+                   f"{top['scanned']:,}개 종목 평가 (스팩·거래정지 제외)")
+        table = pd.DataFrame([{
+            "순위": r["rank"], "종목": f"{r['name']} ({r['code']})", "총점": r["total"],
+            "기술적": r["tech"], "기본적": r["fund"] if r["fund"] is not None else "-",
+            "추세전환": "확인" if r["trend"] >= 20 else "미확인",
+        } for r in top["top"][:5]])
+        st.dataframe(table, hide_index=True, use_container_width=True)
+        cols = st.columns(5)
+        for col, r in zip(cols, top["top"][:5]):
+            col.button(f"{r['rank']}. {r['name']}", key=f"top_{r['code']}", use_container_width=True,
+                       on_click=show_stock, args=(f"{r['name']} ({r['code']})",))
+        st.caption("버튼을 누르면 아래에 그 종목의 상세 점수가 나옵니다. "
+                   "집계 이후 바뀐 주가·수급은 상세 점수에만 반영됩니다.")
 present = set(corps["first"])
 letters = (["전체"] + [c for c in "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ" if c in present]
            + [c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if c in present]
            + (["기타"] if "기타" in present else []))
 if hasattr(st, "pills"):
-    pick = st.pills("첫 글자로 찾기", letters, default="전체")
+    pick = st.pills("첫 글자로 찾기", letters, key="letter")
 else:
-    pick = st.radio("첫 글자로 찾기", letters, horizontal=True)
+    pick = st.radio("첫 글자로 찾기", letters, horizontal=True, key="letter")
 pick = pick or "전체"  # 선택을 해제하면 전체
 view = corps if pick == "전체" else corps[corps["first"] == pick].reset_index(drop=True)
 
 labels = (view["corp_name"] + " (" + view["stock_code"] + ")").tolist()
-default = labels.index("삼성전자 (005930)") if "삼성전자 (005930)" in labels else 0
-choice = st.selectbox(f"종목 선택 ({len(labels):,}개 · 이름이나 코드를 입력해 검색)", labels, index=default)
+if st.session_state.get("stock_choice") not in labels:
+    st.session_state["stock_choice"] = "삼성전자 (005930)" if "삼성전자 (005930)" in labels else labels[0]
+choice = st.selectbox(f"종목 선택 ({len(labels):,}개 · 이름이나 코드를 입력해 검색)", labels,
+                      key="stock_choice")
 row = view.iloc[labels.index(choice)]
 code, corp_code, name = row["stock_code"], row["corp_code"], row["corp_name"]
 
