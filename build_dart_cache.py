@@ -9,6 +9,7 @@ MAX_CALLS 호출 한도 안에서 갱신한다. OpenDART 일일 한도(약 2만 
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,10 +31,21 @@ WORKERS = int(os.environ.get("WORKERS", "12"))  # 동시에 받을 종목 수
 # 해외 서버에서는 OpenDART가 연결 하나당 약 13KB/s로 느려서, 여러 종목을 동시에 받는다.
 
 
+PERMANENT = ("정기보고서",)  # 다시 받아도 결과가 같은 실패(상장폐지 등) → 7일마다만 재시도
+
+
+def _mask(text: str) -> str:
+    """오류 문구에 들어간 OpenDART 인증키를 가린다 (data/ 파일은 공개 저장소에 올라간다)."""
+    text = re.sub(r"(crtfc_key=)[^&\s'\")]+", r"\1(가림)", str(text))
+    return text.replace(KEY, "(가림)") if KEY else text
+
+
 def _clean(x):
     """JSON에 NaN이 들어가지 않게 None으로 바꾼다."""
     if isinstance(x, float) and x != x:
         return None
+    if isinstance(x, str):
+        return _mask(x)
     if isinstance(x, dict):
         return {k: _clean(v) for k, v in x.items()}
     if isinstance(x, list):
@@ -88,21 +100,27 @@ def main() -> int:
     def stale(c):
         v = items.get(c, {})
         # 예전 형식(연도별 실적이 없는) 데이터도 다시 받는다
+        if v and not v.get("ok") and not any(p in v.get("error", "") for p in PERMANENT):
+            return True  # 접속 시간초과 같은 일시적 실패는 다음 실행 때 바로 다시 받는다
         return v.get("fetched_at", "") < cutoff or (v.get("ok") and "hist" not in v)
 
     todo = corps[[stale(c) for c in corps["stock_code"]]].copy()
-    todo["_age"] = [items.get(c, {}).get("fetched_at", "") for c in todo["stock_code"]]
-    todo = todo.sort_values("_age")  # 없는 종목 → 오래된 종목 순
-    print(f"갱신 대상 {len(todo):,}개 (기준: {STALE_DAYS}일 경과 또는 신규)")
+    def order(c):
+        v = items.get(c, {})
+        transient = bool(v) and not v.get("ok") and not any(p in v.get("error", "") for p in PERMANENT)
+        return ("" if transient else "1") + v.get("fetched_at", "")
+    todo["_age"] = [order(c) for c in todo["stock_code"]]
+    todo = todo.sort_values("_age")  # 일시적 실패 → 없는 종목 → 오래된 종목 순
+    print(f"갱신 대상 {len(todo):,}개 (기준: 일시적 실패, {STALE_DAYS}일 경과 또는 신규)")
 
     def fetch_one(row) -> dict:
         try:
             raw = ds.fetch_fundamentals_raw(KEY, row["corp_code"])
             raw["ok"] = True
         except ds.DataError as e:
-            raw = {"ok": False, "error": str(e)}
+            raw = {"ok": False, "error": _mask(e)}
         except Exception as e:  # noqa: BLE001
-            raw = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            raw = {"ok": False, "error": _mask(f"{type(e).__name__}: {e}")}
         raw["fetched_at"] = date.today().isoformat()
         raw["corp_name"] = row["corp_name"]
         return raw
@@ -121,7 +139,7 @@ def main() -> int:
             try:
                 return code, ds._shares_fields(KEY, corp_of[code], year, rc)
             except Exception as e:  # noqa: BLE001
-                return code, {"shares": None, "shares_status": f"{type(e).__name__}: {e}"}
+                return code, {"shares": None, "shares_status": _mask(f"{type(e).__name__}: {e}")}
 
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
             got = list(pool.map(fix_one, fix))
