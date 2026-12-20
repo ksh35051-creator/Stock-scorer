@@ -60,8 +60,8 @@ st.title("📈 국내주식 점수 평가")
 st.warning(
     "**참고용 점수입니다. 종목 매수·매도 의견이 아닙니다.**  \n"
     "정해 둔 기준을 기계적으로 적용한 결과이며, 투자 판단과 그 책임은 본인에게 있습니다.  \n"
-    "**업종별 특성은 반영하지 않았습니다.** 은행·증권·보험 같은 금융회사나 업종마다 적정 PER·부채비율 수준이 "
-    "다른 회사는 점수가 실제 상황과 맞지 않을 수 있으니 참고만 해 주세요.",
+    "**금융회사(은행·증권·보험·카드·캐피탈)는 별도 기준**을 씁니다(PER 대신 PBR 할인율, 업권별 부채비율 등). "
+    "그 밖의 업종별 특성은 반영하지 않았으니 참고만 해 주세요.",
     icon="⚠️",
 )
 
@@ -233,6 +233,8 @@ if ind_msg:
 if fund is not None:
     fund.per_naver, fund.eps_naver = ind.get("per"), ind.get("eps")
     fund.per_naver_date = ind.get("per_date", "")
+    if not fund.market_cap and ind.get("market_cap"):
+        fund.market_cap = ind["market_cap"]  # 금융업 PBR 계산용
 if not shares and ind.get("market_cap"):
     shares = ind["market_cap"] / close  # 발행주식수 대신 시가총액 ÷ 현재가 (수급 강도 계산용)
 if ind.get("per") is not None or ind.get("eps") is not None or ind.get("market_cap"):
@@ -307,6 +309,9 @@ st.dataframe(tech.to_frame(), hide_index=True, use_container_width=True)
 st.markdown("### 기본적 분석 상세")
 if fs:
     st.caption(f"기준 보고서: {fund.report_label}")
+    if getattr(fs, "sector", None):
+        st.info(f"**금융업({fs.sector}) 기준 적용** — PER 대신 ROE를 반영한 PBR 할인율(7점), ROE 6점, "
+                "업권별 부채비율 기준을 쓰고 유동비율·이자보상배율은 평가하지 않습니다.")
     st.dataframe(fs.to_frame(), hide_index=True, use_container_width=True)
     if fs.raw_total < 0:
         st.caption(f"감점 합계로 {fs.raw_total:.0f}점이 나와 0점으로 처리했습니다.")
