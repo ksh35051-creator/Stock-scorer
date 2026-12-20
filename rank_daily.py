@@ -76,6 +76,8 @@ def score_one(code: str, name: str, raw: dict | None, today) -> dict:
     if fund is not None:
         fund.per_naver, fund.eps_naver = ind.get("per"), ind.get("eps")
         fund.per_naver_date = ind.get("per_date", "")
+        if not fund.market_cap and ind.get("market_cap"):
+            fund.market_cap = ind["market_cap"]  # 금융업 PBR 계산용
     if not shares and ind.get("market_cap"):
         shares = ind["market_cap"] / close
 
