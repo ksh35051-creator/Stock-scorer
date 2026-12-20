@@ -277,6 +277,15 @@ def fetch_fs(api_key: str, corp_code: str, year: int, reprt: str,
     return None, ""
 
 
+def get_induty_code(api_key: str, corp_code: str) -> str:
+    """기업개황의 업종코드(표준산업분류). 금융업 구분에 쓴다. 없으면 빈 문자열."""
+    j = _dart_get("company", {"crtfc_key": api_key, "corp_code": corp_code})
+    st = j.get("status")
+    if st in ("010", "011", "012", "020", "901"):
+        raise DataError(f"OpenDART 오류 {st}: {j.get('message')}")
+    return str(j.get("induty_code") or "").strip()
+
+
 NO_PERIODIC_MSG = "최근 1년여 동안 제출한 정기보고서가 없습니다(상장폐지·신규상장 등)."
 
 
@@ -599,6 +608,8 @@ def fundamentals_from_raw(raw: dict, close_price: float) -> tuple[Fundamentals, 
     f.hist = raw.get("hist")    # 3년 연평균 성장률용
     f.current_assets = raw.get("current_assets")       # 유동비율용
     f.revenue_basis = raw.get("revenue_basis", "")     # 금융회사의 매출 대용 기준
+    f.induty_code = raw.get("induty_code")             # 업종코드 (금융업 구분용)
+    f.corp_name = raw.get("corp_name", "")
     f.current_liabilities = raw.get("current_liabilities")
     return f, warns
 
