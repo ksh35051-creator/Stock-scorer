@@ -155,6 +155,38 @@ def main() -> int:
         save(store)
         git_checkpoint("발행주식수 보충")
 
+    # 업종코드(금융업 구분용)가 없는 종목은 기업개황에서 받는다 (1건씩, 응답이 작음)
+    def fill_industry(note: str) -> None:
+        need = [c for c, v in items.items() if v.get("ok") and "induty_code" not in v and c in corp_of]
+        room = max(0, MAX_CALLS - ds.DART_CALLS - 3000)  # 재무 수집 몫은 남겨 둔다
+        need = need[:room]
+        if not need:
+            return
+        print(f"업종코드 보충 대상 {len(need):,}개")
+
+        def one(code):
+            try:
+                return code, ds.get_induty_code(KEY, corp_of[code])
+            except ds.DataError:
+                raise
+            except Exception:  # noqa: BLE001
+                return code, None  # 일시적 실패 → 다음 실행 때 다시
+
+        got = 0
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            for code, ind in pool.map(one, need):
+                if ind is not None:
+                    items[code]["induty_code"] = ind
+                    got += 1
+        print(f"  ↳ {got:,}개 채움")
+        save(store)
+        git_checkpoint(f"업종코드 보충{note}")
+
+    try:
+        fill_industry("")
+    except ds.DataError as e:
+        print("업종코드 보충 중단:", _mask(e))
+
     rows = [r for _, r in todo.iterrows()]
     done = ok = 0
     stop_reason = ""
@@ -172,6 +204,9 @@ def main() -> int:
                 if any(f in err for f in fatal):
                     stop_reason = err  # 이 종목은 저장하지 않고 다음 실행에서 다시 받음
                     continue
+                prev_ind = items.get(row["stock_code"], {}).get("induty_code")
+                if raw.get("ok") and prev_ind is not None:
+                    raw["induty_code"] = prev_ind  # 업종코드는 다시 받지 않고 이어 쓴다
                 items[row["stock_code"]] = raw
                 done += 1
                 ok += bool(raw.get("ok"))
@@ -182,6 +217,11 @@ def main() -> int:
             if stop_reason:
                 break
 
+    if not stop_reason:
+        try:
+            fill_industry(" (신규 종목)")
+        except ds.DataError as e:
+            print("업종코드 보충 중단:", _mask(e))
     save(store)
     git_checkpoint("완료" if not stop_reason else "중단")
     have = sum(1 for v in items.values() if v.get("ok"))
