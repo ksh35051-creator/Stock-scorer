@@ -221,45 +221,115 @@ def _growth(cur, prev):
     return (cur / prev - 1) * 100
 
 
+# ── 금융업 구분: 기업개황 업종코드(한국표준산업분류) + 재무제표 양식 ──────────
+FIN_DEBT_RULES = {  # (3점 미만, 0점 이하, -2점 이하) 경계, 그 위는 -5
+    "은행": (1200, 1500, 1700),
+    "증권": (700, 900, 1000),
+    "보험": (400, 700, 900),
+    "카드·캐피탈": (400, 600, 700),
+}
+
+
+def financial_sector(f) -> Optional[str]:
+    """금융회사면 '은행'·'증권'·'보험'·'카드·캐피탈' 중 하나, 아니면 None"""
+    code = str(getattr(f, "induty_code", "") or "")
+    basis = str(getattr(f, "revenue_basis", "") or "")
+    name = str(getattr(f, "corp_name", "") or "")
+    fin_stmt = basis.startswith("금융업") or basis.startswith("보험업")  # 매출액 대신 이자이익·보험수익을 쓰는 양식
+
+    def by_statement():
+        if basis.startswith("보험업"):
+            return "보험"
+        if "증권" in name:
+            return "증권"
+        if "카드" in name or "캐피탈" in name:
+            return "카드·캐피탈"
+        return "은행"
+
+    if code.startswith("641"):
+        return "은행"
+    if code.startswith("65"):
+        return "보험"
+    if code.startswith("6612"):
+        return "증권"
+    if code.startswith("6491"):
+        return "카드·캐피탈"
+    if code.startswith("64992"):  # 지주회사: 금융지주만 (LG·SK 같은 일반 지주는 제외)
+        return by_statement() if (fin_stmt or "금융" in name) else None
+    if code.startswith("64"):  # 신탁·집합투자·기타 여신 등
+        return by_statement() if fin_stmt else "카드·캐피탈"
+    if not code and fin_stmt:  # 업종코드를 아직 못 받은 종목
+        return by_statement()
+    return None
+
+
 def fundamental_score(f: Fundamentals) -> ScoreResult:
     r = ScoreResult()
     G = "기본적 분석"
     ann_note = "" if f.months == 12 else f"{f.months}개월 누적 연환산"
+    sector = financial_sector(f)
+    r.sector = sector
 
-    # PER (4점): 네이버 증권 PER(최근 4분기 EPS 기준)을 먼저 쓰고, 없으면 직접 계산
-    per_rule = "0~5배 4 / 5~10배 3 / 10~15배 2 / 15~20배 1 / 20배 초과 0"
-
-    def per_pts(p):
-        return 4 if p < 5 else 3 if p < 10 else 2 if p < 15 else 1 if p <= 20 else 0
-
-    per_n, eps_n = getattr(f, "per_naver", None), getattr(f, "eps_naver", None)
-    per_date = getattr(f, "per_naver_date", "")
-    per_src = "네이버 증권, 최근 4분기 실적" + (f" ({per_date} 기준)" if per_date else "")
-    if eps_n is not None and eps_n <= 0:
-        r.add(Item(G, "PER", "적자", 0, "4", per_rule, per_src))
-    elif per_n is not None and per_n > 0:
-        r.add(Item(G, "PER", f"{per_n:.2f}배", per_pts(per_n), "4", per_rule, per_src))
-    elif f.market_cap and f.net_income_owner_ann is not None:
-        if f.net_income_owner_ann <= 0:
-            r.add(Item(G, "PER", "적자", 0, "4", per_rule, ann_note))
+    if sector:
+        # 금융업: ROE를 반영한 PBR 할인율 (7점) — 적정 PBR = ROE ÷ 10%(자기자본비용 가정)
+        roe = None
+        if f.net_income_owner_ann is not None and f.owner_equity and f.owner_equity > 0:
+            roe = f.net_income_owner_ann / f.owner_equity * 100
+        pbr_rule = "PBR ÷ (ROE÷10%): 0.6 미만 7 / 0.6~0.8 5 / 0.8~1.0 2 / 1.0 초과 0"
+        if roe is None or not f.market_cap:
+            r.add(Item(G, "PBR 할인율", "-", 0, "7", pbr_rule, "시가총액 또는 자본·순이익 확인 불가"))
         else:
-            per = f.market_cap / f.net_income_owner_ann
-            r.add(Item(G, "PER", f"{per:.1f}배", per_pts(per), "4", per_rule, ann_note))
+            pbr = f.market_cap / f.owner_equity
+            if roe <= 0:
+                r.add(Item(G, "PBR 할인율", f"PBR {pbr:.2f}배 · ROE 마이너스", 0, "7", pbr_rule, ann_note))
+            else:
+                ratio = pbr / (roe / 10)
+                sc = 7 if ratio < 0.6 else 5 if ratio < 0.8 else 2 if ratio <= 1.0 else 0
+                r.add(Item(G, "PBR 할인율", f"{ratio:.2f} (PBR {pbr:.2f}배 · 적정 {roe / 10:.2f}배)", sc, "7",
+                           pbr_rule, ann_note))
+        roe_rule = "12% 이상 6 / 10~12% 4 / 8~10% 2 / 8% 미만 0"
+        if roe is None:
+            r.add(Item(G, "ROE", "-", 0, "6", roe_rule, "자본 또는 순이익 확인 불가"))
+        else:
+            sc = 6 if roe >= 12 else 4 if roe >= 10 else 2 if roe >= 8 else 0
+            r.add(Item(G, "ROE", _pct(roe), sc, "6", roe_rule, ann_note))
     else:
-        r.add(Item(G, "PER", "-", 0, "4", per_rule, "시가총액 또는 순이익 확인 불가"))
+        # PER (4점): 네이버 증권 PER(최근 4분기 EPS 기준)을 먼저 쓰고, 없으면 직접 계산
+        per_rule = "0~5배 4 / 5~10배 3 / 10~15배 2 / 15~20배 1 / 20배 초과 0"
 
-    # ROE (3점)
-    roe_rule = "10% 이상 3 / 6~10% 2 / 4~6% 1 / 그 외 0"
-    if f.net_income_owner_ann is not None and f.owner_equity and f.owner_equity > 0:
-        roe = f.net_income_owner_ann / f.owner_equity * 100
-        sc = 3 if roe >= 10 else 2 if roe >= 6 else 1 if roe >= 4 else 0
-        r.add(Item(G, "ROE", _pct(roe), sc, "3", roe_rule, ann_note))
-    else:
-        r.add(Item(G, "ROE", "-", 0, "3", roe_rule, "자본 또는 순이익 확인 불가"))
+        def per_pts(p):
+            return 4 if p < 5 else 3 if p < 10 else 2 if p < 15 else 1 if p <= 20 else 0
 
-    # 유동비율 (1점)
+        per_n, eps_n = getattr(f, "per_naver", None), getattr(f, "eps_naver", None)
+        per_date = getattr(f, "per_naver_date", "")
+        per_src = "네이버 증권, 최근 4분기 실적" + (f" ({per_date} 기준)" if per_date else "")
+        if eps_n is not None and eps_n <= 0:
+            r.add(Item(G, "PER", "적자", 0, "4", per_rule, per_src))
+        elif per_n is not None and per_n > 0:
+            r.add(Item(G, "PER", f"{per_n:.2f}배", per_pts(per_n), "4", per_rule, per_src))
+        elif f.market_cap and f.net_income_owner_ann is not None:
+            if f.net_income_owner_ann <= 0:
+                r.add(Item(G, "PER", "적자", 0, "4", per_rule, ann_note))
+            else:
+                per = f.market_cap / f.net_income_owner_ann
+                r.add(Item(G, "PER", f"{per:.1f}배", per_pts(per), "4", per_rule, ann_note))
+        else:
+            r.add(Item(G, "PER", "-", 0, "4", per_rule, "시가총액 또는 순이익 확인 불가"))
+
+        # ROE (3점)
+        roe_rule = "10% 이상 3 / 6~10% 2 / 4~6% 1 / 그 외 0"
+        if f.net_income_owner_ann is not None and f.owner_equity and f.owner_equity > 0:
+            roe = f.net_income_owner_ann / f.owner_equity * 100
+            sc = 3 if roe >= 10 else 2 if roe >= 6 else 1 if roe >= 4 else 0
+            r.add(Item(G, "ROE", _pct(roe), sc, "3", roe_rule, ann_note))
+        else:
+            r.add(Item(G, "ROE", "-", 0, "3", roe_rule, "자본 또는 순이익 확인 불가"))
+
+    # 유동비율 (1점) — 금융업은 유동·비유동 구분이 없어 제외
     ca, cl = getattr(f, "current_assets", None), getattr(f, "current_liabilities", None)
-    if getattr(f, "short", None) is None and ca is None:
+    if sector:
+        r.add(Item(G, "유동비율", "해당 없음", 0, "-", "", f"금융업({sector})은 평가하지 않음"))
+    elif getattr(f, "short", None) is None and ca is None:
         r.add(Item(G, "유동비율", "-", 0, "1", "100% 이상 1", "다음 데이터 갱신 때 계산됩니다"))
     elif ca is None or not cl or cl <= 0:
         r.add(Item(G, "유동비율", "-", 0, "1", "100% 이상 1",
@@ -357,18 +427,26 @@ def fundamental_score(f: Fundamentals) -> ScoreResult:
 
     # 부채비율
     rule_d = "100% 미만 3 / 100~200% 0 / 200~250% -2 / 250% 초과 -5"
+    cut = (100, 200, 250)
+    if sector:
+        cut = FIN_DEBT_RULES[sector]
+        rule_d = (f"{sector}: {cut[0]:,}% 미만 3 / {cut[0]:,}~{cut[1]:,}% 0 / "
+                  f"{cut[1]:,}~{cut[2]:,}% -2 / {cut[2]:,}% 초과 -5")
     if f.total_liabilities is None or f.total_equity is None:
         r.add(Item(G, "부채비율", "-", 0, "3 ~ -5", rule_d, "확인 불가"))
     elif f.total_equity <= 0:
         r.add(Item(G, "부채비율", "자본잠식", -5, "3 ~ -5", rule_d))
     else:
         d = f.total_liabilities / f.total_equity * 100
-        s = 3 if d < 100 else 0 if d <= 200 else -2 if d <= 250 else -5
+        s = 3 if d < cut[0] else 0 if d <= cut[1] else -2 if d <= cut[2] else -5
         r.add(Item(G, "부채비율", _pct(d, 0), s, "3 ~ -5", rule_d))
 
     # 이자보상배율
     rule_i = "3배 이상 5 / 1~3배 2 / 1배 미만 0"
-    if f.op_income_ann is None:
+    if sector:
+        r.add(Item(G, "이자보상배율", "해당 없음", 0, "-", "",
+                   f"금융업({sector})은 이자비용이 영업원가라 평가하지 않음"))
+    elif f.op_income_ann is None:
         r.add(Item(G, "이자보상배율", "-", 0, "5", rule_i, "영업이익 확인 불가"))
     elif f.interest_expense_ann is None:
         r.add(Item(G, "이자보상배율", "-", 0, "5", rule_i, "이자비용 항목을 찾지 못함"))
