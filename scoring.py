@@ -237,14 +237,14 @@ def financial_sector(f) -> Optional[str]:
     name = str(getattr(f, "corp_name", "") or "")
     fin_stmt = basis.startswith("금융업") or basis.startswith("보험업")  # 매출액 대신 이자이익·보험수익을 쓰는 양식
 
-    def by_statement():
+    def by_statement(default="은행"):
         if basis.startswith("보험업"):
             return "보험"
         if "증권" in name:
             return "증권"
         if "카드" in name or "캐피탈" in name:
             return "카드·캐피탈"
-        return "은행"
+        return default
 
     if code.startswith("641"):
         return "은행"
@@ -252,12 +252,12 @@ def financial_sector(f) -> Optional[str]:
         return "보험"
     if code.startswith("6612"):
         return "증권"
-    if code.startswith("6491"):
+    if code[:5] in ("64911", "64912", "64913"):  # 리스·캐피탈, 신용카드, 할부금융
         return "카드·캐피탈"
     if code.startswith("64992"):  # 지주회사: 금융지주만 (LG·SK 같은 일반 지주는 제외)
         return by_statement() if (fin_stmt or "금융" in name) else None
-    if code.startswith("64"):  # 신탁·집합투자·기타 여신 등
-        return by_statement() if fin_stmt else "카드·캐피탈"
+    if code.startswith("64"):  # 창투·신탁·리츠·스팩·일반 지주(649) 등: 금융업 양식 재무제표일 때만
+        return by_statement("카드·캐피탈") if fin_stmt else None
     if not code and fin_stmt:  # 업종코드를 아직 못 받은 종목
         return by_statement()
     return None
