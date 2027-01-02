@@ -1,12 +1,12 @@
 {
- "as_of": "2027-01-02 00:41 KST",
- "date": "2027-01-02",
+ "as_of": "2027-01-03 00:27 KST",
+ "date": "2027-01-03",
  "price_date": "2026-12-30",
- "fund_updated_at": "2027-01-01 04:26 KST",
- "scanned": 2606,
- "failed": 208,
+ "fund_updated_at": "2027-01-02 05:18 KST",
+ "scanned": 2604,
+ "failed": 195,
  "failed_reasons": {
-  "거래정지 추정": 198,
+  "거래정지 추정": 185,
   "시세": 10
  },
  "top": [
